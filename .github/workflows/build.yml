@@ -53,7 +53,7 @@ jobs:
       source-sha: ${{ steps.source.outputs.sha }}
     steps:
       - name: Checkout
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
           fetch-tags: true
@@ -114,12 +114,12 @@ jobs:
       artifact-id: ${{ steps.upload-sciter.outputs.artifact-id }}
     steps:
       - name: Checkout
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        uses: actions/checkout@v7
         with:
           persist-credentials: false
 
       - name: Setup MSVC
-        uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1
+        uses: TheMrMilchmann/setup-msvc-dev@v4
         with:
           arch: x64
 
@@ -216,7 +216,7 @@ jobs:
 
       - name: Upload unsigned Sciter binaries
         id: upload-sciter
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@v7
         with:
           name: unsigned-sciter-binaries
           path: unsigned-sciter-binaries/
@@ -227,17 +227,17 @@ jobs:
   build-classic:
     needs: validate
     if: startsWith(github.ref, 'refs/tags/') || inputs.include_classic
-    runs-on: windows-2022
+    runs-on: windows-2025
     outputs:
       artifact-id: ${{ steps.upload-classic.outputs.artifact-id }}
     steps:
       - name: Checkout
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        uses: actions/checkout@v7
         with:
           persist-credentials: false
 
       - name: Setup MSVC
-        uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1
+        uses: TheMrMilchmann/setup-msvc-dev@v4
         with:
           arch: x64
 
@@ -326,7 +326,7 @@ jobs:
 
       - name: Upload unsigned Classic binaries
         id: upload-classic
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@v7
         with:
           name: unsigned-classic-binaries
           path: unsigned-classic-binaries/
@@ -349,13 +349,13 @@ jobs:
       contents: read
     steps:
       - name: Checkout
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        uses: actions/checkout@v7
         with:
           persist-credentials: false
 
       - name: Download unsigned Sciter binaries
         if: needs.build-sciter.result == 'success'
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        uses: actions/download-artifact@v7
         with:
           name: unsigned-sciter-binaries
           path: sciter-binaries
@@ -365,7 +365,7 @@ jobs:
       # artifact after configuring VKEY_FOUNDATION_BUILD=ON.
       - name: Download unsigned Classic binaries
         if: needs.build-classic.result == 'success'
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        uses: actions/download-artifact@v7
         with:
           name: unsigned-classic-binaries
           path: classic-binaries
@@ -614,7 +614,7 @@ jobs:
       - name: Upload immutable standard-release assets
         id: upload-release-assets
         if: startsWith(github.ref, 'refs/tags/')
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@v7
         with:
           name: standard-release-assets-${{ github.ref_name }}
           path: |
@@ -665,7 +665,7 @@ jobs:
 
       - name: Upload final artifact
         id: upload-final
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@v7
         with:
           name: ${{ steps.artifact-name.outputs.name }}
           path: upload-payload/
@@ -677,7 +677,7 @@ jobs:
     needs: [validate, build-sciter, build-classic, package]
     outputs:
       asset-manifest: ${{ steps.stage-release.outputs.asset-manifest }}
-    runs-on: windows-2022
+    runs-on: windows-2025
     environment:
       name: vkey-standard-release
       url: ${{ github.server_url }}/${{ github.repository }}/releases/tag/${{ github.ref_name }}
@@ -689,7 +689,7 @@ jobs:
       id-token: write
     steps:
       - name: Checkout validated release source without persisted credentials
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        uses: actions/checkout@v7
         with:
           ref: ${{ needs.validate.outputs.source-sha }}
           fetch-depth: 0
@@ -714,7 +714,7 @@ jobs:
           fi
 
       - name: Download exact release-assets artifact
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        uses: actions/download-artifact@v7
         with:
           artifact-ids: ${{ needs.package.outputs.release-assets-artifact-id }}
           path: ${{ runner.temp }}/release-assets
@@ -1000,12 +1000,12 @@ jobs:
     name: Scan release assets with VirusTotal
     if: startsWith(github.ref, 'refs/tags/')
     needs: [validate, publish-release]
-    runs-on: windows-2022
+    runs-on: windows-2025
     permissions:
       contents: write
     steps:
       - name: Checkout the validated source
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        uses: actions/checkout@v7
         with:
           ref: ${{ needs.validate.outputs.source-sha }}
           fetch-depth: 1
@@ -1046,7 +1046,7 @@ jobs:
     name: Publish the reviewed draft release
     if: startsWith(github.ref, 'refs/tags/')
     needs: [validate, publish-release, virustotal-scan]
-    runs-on: windows-2022
+    runs-on: windows-2025
     environment:
       name: vkey-release-publication
       url: ${{ github.server_url }}/${{ github.repository }}/releases/tag/${{ github.ref_name }}
@@ -1054,7 +1054,7 @@ jobs:
       contents: write
     steps:
       - name: Checkout the validated source
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        uses: actions/checkout@v7
         with:
           ref: ${{ needs.validate.outputs.source-sha }}
           fetch-depth: 0
@@ -1096,7 +1096,7 @@ jobs:
     name: Submit standard release to WinGet
     if: startsWith(github.ref, 'refs/tags/')
     needs: finalize-release
-    runs-on: windows-2022
+    runs-on: windows-2025
     environment:
       name: vkey-standard-release
       url: ${{ github.server_url }}/${{ github.repository }}/releases/tag/${{ github.ref_name }}
@@ -1124,7 +1124,7 @@ jobs:
     name: Submit unsigned Classic release to WinGet
     if: startsWith(github.ref, 'refs/tags/')
     needs: finalize-release
-    runs-on: windows-2022
+    runs-on: windows-2025
     environment:
       name: vkey-standard-release
       url: ${{ github.server_url }}/${{ github.repository }}/releases/tag/${{ github.ref_name }}
