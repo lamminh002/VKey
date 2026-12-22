@@ -147,7 +147,7 @@ jobs:
             --token "${ENGINE_TOKEN}"
 
       - name: Configure
-        run: cmake -B build -G "Visual Studio 17 2022" -A x64 -DVKEY_USE_RUST_ENGINE=ON -DVKEY_ENGINE_ROOT="${{ github.workspace }}/build-engine"
+        run: cmake -B build -G "Visual Studio 18 2026" -A x64 -DVKEY_USE_RUST_ENGINE=ON -DVKEY_ENGINE_ROOT="${{ github.workspace }}/build-engine"
 
       - name: Build VKey
         run: cmake --build build --config Release --target VKeyApp --parallel
@@ -260,11 +260,11 @@ jobs:
 
       - name: Configure Classic UI (C++ engine only)
         if: github.event_name != 'workflow_dispatch' || !inputs.classic_rust
-        run: cmake -B build-classic -G "Visual Studio 17 2022" -A x64 -DVKEY_LITE_MODE=ON -DVKEY_USE_RUST_ENGINE=OFF
+        run: cmake -B build-classic -G "Visual Studio 18 2026" -A x64 -DVKEY_LITE_MODE=ON -DVKEY_USE_RUST_ENGINE=OFF
 
       - name: Configure Classic + Rust development variant
         if: github.event_name == 'workflow_dispatch' && inputs.classic_rust
-        run: cmake -B build-classic -G "Visual Studio 17 2022" -A x64 -DVKEY_LITE_MODE=ON -DVKEY_USE_RUST_ENGINE=ON -DVKEY_CLASSIC_ALLOW_RUST_ENGINE_FOR_DEV=ON -DVKEY_ENGINE_ROOT="${{ github.workspace }}/build-engine"
+        run: cmake -B build-classic -G "Visual Studio 18 2026" -A x64 -DVKEY_LITE_MODE=ON -DVKEY_USE_RUST_ENGINE=ON -DVKEY_CLASSIC_ALLOW_RUST_ENGINE_FOR_DEV=ON -DVKEY_ENGINE_ROOT="${{ github.workspace }}/build-engine"
 
       - name: Build Classic UI and its edition-specific TSF DLL
         run: |
