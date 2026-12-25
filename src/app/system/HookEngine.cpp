@@ -17,6 +17,7 @@
 #include "core/config/ConfigSnapshotBuilder.h"
 #include "core/AutoCapDecision.h"
 #include "core/CjkSwitchDecision.h"
+#include "core/SharedModeSyncDecision.h"
 #include "core/CommitUndoExemption.h"
 #include "core/CommitUndoArmDecision.h"
 #include "core/DigitLedWordDecision.h"
@@ -270,21 +271,14 @@ bool HookEngine::Start(HINSTANCE hInstance, const TypingConfig& config,
         }
     }
 #endif
-    engine_ = EngineFactory::Create(config);
-#ifdef VKEY_USE_RUST_ENGINE
-    if (userDictionary_ && EngineFactory::WillUseRustEngine(config)) {
-        const bool attached = static_cast<RustInputEngine*>(engine_.get())
-                                  ->SetUserDictionary(userDictionary_);
-        HOOK_LOG(L"  UserDictionary: initial attach %s", attached ? L"ok" : L"failed");
-    }
-#endif
+    RecreateEngine(config);
     vietnameseMode_.store(initialVietnamese, std::memory_order_release);
 
     // Create shared memory for smart switch and load persisted English-mode apps.
     // Bug C fix (2026-05-26): persistence used to be gated on startupMode_==2
     // (Remember) — but smart_switch is conceptually independent of the initial
     // mode choice. With smart_switch on, the user expects per-app state to
-    // survive restarts regardless of whether startup begins in V/E/Remember.
+    // survive restarts regardless of whether startup begins in V or E.
     if (config.smartSwitch) {
         (void)focus_.Smart().Create();
         // V2 schema (with legacy [smart_switch].english_mode_apps fallback
@@ -757,6 +751,16 @@ void HookEngine::SyncConfigFromSharedState() {
     QuickSyncFromSharedState();
 }
 
+void HookEngine::RecreateEngine(const TypingConfig& config) {
+    engine_ = EngineFactory::Create(config);
+#ifdef VKEY_USE_RUST_ENGINE
+    if (userDictionary_ && EngineFactory::WillUseRustEngine(config)) {
+        const bool attached = engine_->SetUserDictionary(userDictionary_);
+        HOOK_LOG(L"  UserDictionary: attach %s", attached ? L"ok" : L"failed");
+    }
+#endif
+}
+
 void HookEngine::ReloadFromToml() {
     PERF_SCOPE(::NextKey::Perf::Stage::ConfigReload);
     NEXTKEY_LOG(L"HookEngine: full TOML reload");
@@ -770,6 +774,7 @@ void HookEngine::ReloadFromToml() {
         SharedState state = sharedStatePtr_->Read();
         if (state.IsValid()) {
             config.inputMethod = static_cast<InputMethod>(state.inputMethod);
+            config.codeTable = static_cast<CodeTable>(state.codeTable);
             config.SetSpellCheckLevel(static_cast<SpellCheckLevel>(state.spellCheck));
             DecodeFeatureFlags(state.GetFeatureFlags(), config);
             NEXTKEY_LOG(L"HookEngine: read SharedState (epoch=%u, featureFlags=0x%04X)",
@@ -864,6 +869,7 @@ void HookEngine::ReloadFromToml() {
         newTsfApp = false;
     }
     isTsfApp_.store(newTsfApp, std::memory_order_release);
+    isRealAppTsf_.store(newTsfApp, std::memory_order_release);
     const bool newEffectiveTsf = ResolveEffectiveTsf(
         newTsfApp, newExcluded, config.tsfApps, browserRoute);
     HOOK_LOG(L"  Engine (config reload): %s for '%s' (tsf_feature=%d, in_tsf_list=%d, excluded=%d)",
@@ -880,7 +886,7 @@ void HookEngine::ReloadFromToml() {
                      newEffectiveTsf ? L"true" : L"false");
         }
         tsfModeCallback_(newEffectiveTsf, tsfReadonly,
-                         newEffectiveTsf && !wasEffectiveTsf);
+                         newEffectiveTsf && !wasEffectiveTsf, true);
     }
 
     // Re-apply per-app encoding override for current app. Encoding is a
@@ -2724,12 +2730,17 @@ bool HookEngine::CommitComposition(CommitMode mode,
         entry.widths = previousEncodedWidths_;
         entry.extraLeadingTriggers = commitState_.LeadingTriggersForCurrentWord();
         entry.precedingBoundary = precedingBoundary;
+        entry.joinedToPrevious = commitState_.CurrentWordJoined();
         commitState_.SetLeadingTriggersForCurrentWord(0);
+        commitState_.SetCurrentWordJoined(false);
         commitState_.PushEntry(std::move(entry));
         // PushEntry evicts oldest entry when at capacity — no manual cap needed.
         commitState_.SetPushedToStack(true);
         HOOK_LOG(L"  CommitComposition: pushed to stack (size=%zu, leadingTriggers=%u, restored=%d)",
                  commitState_.StackSize(), commitState_.StackTop().extraLeadingTriggers, restored ? 1 : 0);
+    } else if (!previousComposition_.empty()) {
+        // An untracked word now sits between the stacked words and the caret.
+        CancelCommitUndo();
     }
 
     if (outCommittedText) {
@@ -2850,11 +2861,14 @@ void HookEngine::NotifyModeChange() noexcept {
         const bool excluded = isExcludedApp_.load(std::memory_order_acquire);
         const bool forcedV  = isForcedVnApp_.load(std::memory_order_acquire);
         const BrowserRoute browserRoute = browserRoute_.load(std::memory_order_acquire);
-        const bool isTsf    = IsEffectiveTsf();
+        // Not IsEffectiveTsf(): that describes whichever window has focus,
+        // helper windows included, and the icon describes the app.
+        const bool isTsf    = ResolveEffectiveTsf(
+            isRealAppTsf_.load(std::memory_order_acquire), excluded,
+            tsfFeatureEnabled_.load(std::memory_order_acquire), browserRoute);
         // sharedMode is the LOGICAL V/E persisted into SharedState. Excluded
         // apps show English (IME transparent); forced-V apps lock to V.
-        const bool sharedMode = forcedV ||
-                            (!excluded && vietnameseMode_.load(std::memory_order_acquire));
+        const bool sharedMode = EffectiveMode();
         // TSF display override: when the foreground app is a TSF app but the
         // VKey TIP is not the active input processor (user switched to US
         // keyboard via Win+Space, or ActivateProfile failed), force the ICON to
@@ -2880,7 +2894,26 @@ void HookEngine::NotifyModeChange() noexcept {
             }
         }
         modeChangeCallback_(sharedMode, displayMode);
+        // After the callback, which writes SharedState: see ShouldAdoptSharedMode.
+        publishedMode_.store(sharedMode ? 1 : 0, std::memory_order_release);
     }
+}
+
+bool HookEngine::EffectiveMode() const noexcept {
+    return isForcedVnApp_.load(std::memory_order_acquire) ||
+           (!isExcludedApp_.load(std::memory_order_acquire) &&
+            vietnameseMode_.load(std::memory_order_acquire));
+}
+
+bool HookEngine::AdoptSharedMode(uint32_t sharedFlags) noexcept {
+    const bool shared = (sharedFlags & SharedFlags::VIETNAMESE_MODE) != 0;
+    if (!ShouldAdoptSharedMode(shared, publishedMode_.load(std::memory_order_acquire),
+                               EffectiveMode())) {
+        return false;
+    }
+    vietnameseMode_.store(shared, std::memory_order_release);
+    NotifyModeChange();
+    return true;
 }
 
 
@@ -3114,13 +3147,10 @@ void HookEngine::OnTickPoll() noexcept {
                 const uint32_t prevFlags = lastFlags_.exchange(curFlags, std::memory_order_acq_rel);
 
                 // Sync vietnameseMode_ from SharedState — DLL may have toggled it
-                const bool sharedVn = (curFlags & SharedFlags::VIETNAMESE_MODE) != 0;
-                const bool localVn  = vietnameseMode_.load(std::memory_order_acquire);
-                if (sharedVn != localVn) {
-                    vietnameseMode_.store(sharedVn, std::memory_order_release);
+                if (AdoptSharedMode(curFlags)) {
                     NEXTKEY_LOG(L"OnTickPoll: synced vietnamese mode from SharedState (%s)",
-                                sharedVn ? L"Vietnamese" : L"English");
-                    NotifyModeChange();
+                                (curFlags & SharedFlags::VIETNAMESE_MODE) ? L"Vietnamese"
+                                                                          : L"English");
                 }
 
                 // TSF_TIP_ACTIVE transition → tray icon update (even if mode unchanged)
@@ -3358,13 +3388,7 @@ void HookEngine::MarkActivity() noexcept {
         // key already sees the right mode.
         if (sharedStatePtr_) {
             const SharedState st = sharedStatePtr_->Read();
-            if (st.IsValid()) {
-                const bool sharedVn = (st.flags & SharedFlags::VIETNAMESE_MODE) != 0;
-                if (sharedVn != vietnameseMode_.load(std::memory_order_acquire)) {
-                    vietnameseMode_.store(sharedVn, std::memory_order_release);
-                    NotifyModeChange();
-                }
-            }
+            if (st.IsValid()) (void)AdoptSharedMode(st.flags);
         }
         if (workerSignalFn_) workerSignalFn_();
     }
@@ -3555,13 +3579,13 @@ NextKey::Pipeline::MacroOutcome HookEngine::HandleMacro(
     auto hotkeysSnap = hotkeys_.load(std::memory_order_acquire);
     const uint32_t currentMods = ComputeModMask(ctrl, shift, alt, win);
 
-    // Macro undo on Backspace (issues #264, #287): a single Backspace with
-    // nothing typed after the expansion left on screen restores the shortcut.
+    // Macro undo on Backspace (issues #264, #287): a single Backspace with the
+    // caret right after the expanded text restores the shortcut. The trigger
+    // character counts as typed after it, so its own Backspace comes first.
     if (vk == VK_BACK && !ctrl && !alt && !win && !isHeldBs_
         && macroUndoTail_.AtAnchor()
         && engine_ && engine_->Count() == 0 && previousComposition_.empty()) {
-        size_t pendingBs = macroUndoState_.expansionLength +
-                            (macroUndoTail_.HasTrailingTrigger() ? 1 : 0);
+        size_t pendingBs = macroUndoState_.expansionLength;
         std::wstring shortcut = std::move(macroUndoState_.shortcut);
         ClearMacroUndo();
         macroUndoGuard_.NoteUndone(shortcut);
@@ -3918,7 +3942,11 @@ HookEngine::KeyOutcome HookEngine::TryEscRestoreRaw() {
 
     // Path 1: live composition (existing behavior).
     if (engine_->Count() > 0) {
-        const size_t composedCount = engine_->Count();
+        size_t composedCount = engine_->Count();
+        if (currentCodeTable_.load(std::memory_order_acquire) != CodeTable::Unicode) {
+            composedCount = 0;
+            for (const auto w : previousEncodedWidths_) composedCount += w;
+        }
         const std::wstring raw = engine_->PeekRaw();
         if (raw.empty()) return KeyOutcome::Fallthrough;
         HOOK_LOG(L"  EscRestoreRaw[live]: bs=%zu raw='%ls'", composedCount, raw.c_str());
@@ -3930,9 +3958,11 @@ HookEngine::KeyOutcome HookEngine::TryEscRestoreRaw() {
             // Don't reset on failure — next user action recovers via normal flow.
             return KeyOutcome::Fallthrough;
         }
-        engine_->Reset();
-        ClearMacroBuffer();
-        tempMacroOff_ = false;
+        // The raw text stays on screen as an untracked word: drop everything
+        // about it, or the next letter diffs against text that is gone and the
+        // next Space commits it again.
+        ClearWordState();
+        CancelCommitUndo();
         return KeyOutcome::Eat;
     }
 
@@ -4482,15 +4512,7 @@ void HookEngine::ApplyConfigOnHookThread() {
     currentMethod_.store(targetMethod, std::memory_order_release);
     TypingConfig engineConfig = *cfg;
     engineConfig.inputMethod = targetMethod;
-    engine_ = EngineFactory::Create(engineConfig);
-#ifdef VKEY_USE_RUST_ENGINE
-    if (userDictionary_ && EngineFactory::WillUseRustEngine(engineConfig)) {
-        const bool attached = static_cast<RustInputEngine*>(engine_.get())
-                                  ->SetUserDictionary(userDictionary_);
-        HOOK_LOG(L"  UserDictionary: config-boundary attach %s",
-                 attached ? L"ok" : L"failed");
-    }
-#endif
+    RecreateEngine(engineConfig);
 
     HOOK_LOG(L"  ApplyConfig: engine recreated (method=%d, modernOrtho=%d, allowZwjf=%d)",
              static_cast<int>(targetMethod),
@@ -4574,7 +4596,7 @@ void HookEngine::RefreshBrowserRouteOnHookThread(bool forceRead, bool notifyCall
              isEffective ? 1 : 0);
     if (routeChanged && notifyCallback && tsfModeCallback_) {
         tsfModeCallback_(isEffective, !isEffective && !excluded,
-                         isEffective && !wasEffective);
+                         isEffective && !wasEffective, true);
     }
     NotifyModeChange();
 }

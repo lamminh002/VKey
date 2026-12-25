@@ -19,6 +19,7 @@
 #include "sciter/SciterHelper.h"
 #include "system/DarkModeHelper.h"
 #include "system/DebugLogWarning.h"
+#include "core/config/SettingsFieldOwnership.h"
 #include "core/config/ConfigManager.h"
 #include "core/Strings.h"
 #include "core/Debug.h"
@@ -62,6 +63,14 @@ static std::string toNarrowString(const std::wstring& wide) {
         result.push_back(static_cast<char>(wc & 0x7F));  // ASCII only
     }
     return result;
+}
+
+// SpawnSubprocess finds an open dialog by its caption, and a dialog opened before
+// a language switch still has the caption of the other language.
+static void SpawnTranslatedSubprocess(StringId title, const wchar_t* argument) {
+    const wchar_t* otherTitle = S(title,
+        GetLanguage() == Language::English ? Language::Vietnamese : Language::English);
+    SpawnSubprocess(FindWindowW(nullptr, otherTitle) ? otherTitle : S(title), argument);
 }
 
 // Base window dimensions (before DPI scaling)
@@ -313,6 +322,25 @@ LRESULT CALLBACK SettingsDialog::SubclassProc(
         return 0;
     }
 
+    if (msg == WM_VKEY_FLUSH_CONFIG) {
+        if (s_instance && s_instance->configDirty_) {
+            KillTimer(hwnd, TIMER_DEFERRED_SAVE);
+            s_instance->saveToToml();
+        }
+        return 0;
+    }
+
+    // Only this field: a full reload would drop edits still waiting to be saved.
+    if (msg == WM_VKEY_LEXICON_COMMITTED) {
+        const auto disk = ConfigManager::LoadFromFile(ConfigManager::GetConfigPath());
+        if (s_instance && disk) {
+            s_instance->config_.spellSuggestEnabled = disk->spellSuggestEnabled;
+            s_instance->setDropdownValue(L"spell-check-level",
+                static_cast<int>(s_instance->config_.GetSpellCheckLevel()));
+        }
+        return 0;
+    }
+
     // Handle config changed from tray menu — reload TOML and refresh UI
     if (msg == WM_VKEY_CONFIG_CHANGED) {
         if (s_instance) {
@@ -322,13 +350,15 @@ LRESULT CALLBACK SettingsDialog::SubclassProc(
         return 0;
     }
 
-    // The icon sub-dialog writes SystemConfig and the [ui] colours. Refresh
+    // The icon sub-dialog writes SystemConfig and the [ui] colours, and a
+    // declined UAC prompt turns admin mode off again. Refresh
     // the cached value and recolour without reinitializing the whole main
     // dialog: programmatic control updates can otherwise emit VALUE_CHANGED
     // and mutate unrelated options.
     if (msg == WM_VKEY_ICON_SETTINGS_CHANGED) {
         if (s_instance) {
             s_instance->systemConfig_ = ConfigManager::LoadSystemConfigOrDefault();
+            s_instance->setToggleState(L"run-admin", s_instance->systemConfig_.runAsAdmin);
             SciterHelper::ApplyUiColorsFromConfig(
                 hwnd, !s_instance->forceLightTheme_ && DarkModeHelper::IsWindowsDarkMode());
         }
@@ -422,13 +452,13 @@ LRESULT CALLBACK SettingsDialog::SubclassProc(
 
     if (msg == WM_VKEY_OPEN_HOTKEYS) {
         flushBeforeSpawn();
-        SpawnSubprocess(L"VKey - Phím tắt", L"--hotkeys");
+        SpawnTranslatedSubprocess(StringId::HOTKEYS_WINDOW_TITLE, L"--hotkeys");
         return 0;
     }
 
     if (msg == WM_VKEY_OPEN_ICON_SETTINGS) {
         flushBeforeSpawn();
-        SpawnSubprocess(L"VKey - Tùy chỉnh icon", L"--icon-settings");
+        SpawnTranslatedSubprocess(StringId::ICON_SETTINGS_WINDOW_TITLE, L"--icon-settings");
         return 0;
     }
 
@@ -678,8 +708,7 @@ void SettingsDialog::handleToggleChange(const std::wstring& id, bool value) {
                 config_.tsfApps = false;
                 setToggleState(L"tsf-apps", false);
                 call_function("updateTsfChildren", sciter::value(false));
-                MessageBoxW(get_hwnd(),
-                    L"Không thể đăng ký TSF.\nVui lòng chạy với quyền Administrator.",
+                MessageBoxW(get_hwnd(), S(StringId::TSF_REGISTER_FAILED),
                     L"VKey", MB_OK | MB_ICONWARNING);
                 return;  // Don't save broken state
             }
@@ -1330,6 +1359,7 @@ void SettingsDialog::initializeUI() {
 
     // Set input method dropdown
     setDropdownValue(L"input-type", static_cast<int>(config_.inputMethod));
+    call_function("updateUserDefinedButton");
 
     // Set code table dropdown
     setDropdownValue(L"bang-ma", static_cast<int>(config_.codeTable));
@@ -1602,7 +1632,14 @@ void SettingsDialog::saveSettings() {
     SetTimer(get_hwnd(), TIMER_DEFERRED_SAVE, DEFERRED_SAVE_DELAY_MS, NULL);
 }
 
+void SettingsDialog::refreshFieldsEditedElsewhere() {
+    if (const auto disk = ConfigManager::LoadFromFile(ConfigManager::GetConfigPath())) {
+        TakeFieldsEditedElsewhere(config_, *disk);
+    }
+}
+
 void SettingsDialog::syncToSharedState() {
+    refreshFieldsEditedElsewhere();
     // Update SharedState so DLL picks up changes immediately (cached handles)
     if (sharedState_.IsConnected()) {
         SharedState state = sharedState_.Read();
@@ -1622,7 +1659,9 @@ void SettingsDialog::syncToSharedState() {
 
 void SettingsDialog::saveToToml() {
     std::wstring path = ConfigManager::GetConfigPath();
-    if (!ConfigManager::SaveToFile(path, config_)) {
+    refreshFieldsEditedElsewhere();
+    const bool saved = ConfigManager::SaveToFile(path, config_);
+    if (!saved) {
         OutputDebugStringW(L"VKey: Failed to save config file\n");
     }
 
@@ -1646,7 +1685,8 @@ void SettingsDialog::saveToToml() {
     }
     (void)ConfigManager::SaveHotkeyConfig(path, hotkeyConfig_);
 
-    configDirty_ = false;
+    configDirty_ = !saved;
+    if (!saved) SetTimer(get_hwnd(), TIMER_DEFERRED_SAVE, DEFERRED_SAVE_DELAY_MS, NULL);
 
     // Bump configGeneration again so HookEngine reloads TOML-only fields
     // (convert hotkey, macros, excluded/TSF apps, per-app code table).

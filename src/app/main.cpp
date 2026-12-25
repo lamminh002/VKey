@@ -73,6 +73,13 @@ static HotkeyManager g_hotkeyManager;
 static WatchdogController g_watchdog;  // Owns heartbeat + Task Scheduler entry + VKeyWatchdog.exe lifecycle
 static BrowserExtensionController g_browserExtension;  // Owns browser native-messaging registration
 
+/// One-shot timer on the main thread, armed when an update has just been installed.
+static void CALLBACK OfferCompanionReinstall(HWND, UINT, UINT_PTR timerId, DWORD) {
+    KillTimer(nullptr, timerId);
+    g_watchdog.OfferReinstall(g_trayIcon.GetMessageWindow());
+    g_browserExtension.OfferReinstall(g_trayIcon.GetMessageWindow());
+}
+
 static HookEngine g_hookEngine;
 static MainThreadWorker g_mainThreadWorker;  // Sprint 1 D9: drain config-change work off main thread
 static std::unique_ptr<QuickConvert> g_quickConvert;
@@ -86,22 +93,30 @@ void OnMenuCommand(TrayMenuId id);
 static HWND GetSettingsHwnd() noexcept {
     return FindWindowW(nullptr, L"VKey Settings");
 }
-// Settings persists to TOML only on a 30 s deferred timer or in its WM_CLOSE
-// handler, so it must close itself before TerminateAllSubprocesses() kills it.
-static void CloseSettingsAndFlush() noexcept {
+// The lookup is by title only; ignore a foreign window that happens to share it.
+static HWND GetOwnSettingsHwnd() noexcept {
     HWND h = GetSettingsHwnd();
-    if (!h) return;
-    // The lookup is by title only; never close a foreign window that happens
-    // to share it.
+    if (!h) return nullptr;
     DWORD pid = 0;
     GetWindowThreadProcessId(h, &pid);
     const auto& children = GetChildProcessHandles();
     const bool ours = std::any_of(children.begin(), children.end(),
         [pid](HANDLE child) { return child && GetProcessId(child) == pid; });
-    if (!ours) return;
+    return ours ? h : nullptr;
+}
+// Settings persists to TOML only on a 30 s deferred timer or in its WM_CLOSE
+// handler, so it must close itself before TerminateAllSubprocesses() kills it.
+static void CloseSettingsAndFlush() noexcept {
     // The handler ends in ExitProcess, so a failed return is expected.
-    (void)SendMessageTimeoutW(h, WM_CLOSE, 0, 0, SMTO_NORMAL | SMTO_ABORTIFHUNG,
-                              2000, nullptr);
+    if (HWND h = GetOwnSettingsHwnd())
+        (void)SendMessageTimeoutW(h, WM_CLOSE, 0, 0, SMTO_NORMAL | SMTO_ABORTIFHUNG,
+                                  2000, nullptr);
+}
+// Must run before the tray reads the TOML it is about to rewrite.
+static void FlushSettings() noexcept {
+    if (HWND h = GetOwnSettingsHwnd())
+        (void)SendMessageTimeoutW(h, WM_VKEY_FLUSH_CONFIG, 0, 0,
+                                  SMTO_NORMAL | SMTO_ABORTIFHUNG, 2000, nullptr);
 }
 static void NotifySettingsMode(bool vietnamese) noexcept {
     if (HWND h = GetSettingsHwnd()) {
@@ -282,6 +297,13 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR lpCmdLine, int) {
 
     const bool isAdminRestart = HasCmdlineFlag(lpCmdLine, ADMIN_RESTART_FLAG);
 
+    // Before self-elevation: showing the settings of an elevated VKey that is
+    // already running needs no UAC prompt.
+    if (!isAdminRestart && IsMainInstanceRunning()) {
+        ShowRunningInstance(lpCmdLine);
+        return 0;
+    }
+
     // Self-elevate if "Run as Admin" is enabled but we're not elevated.
     // Must be before mutex — the elevated instance will acquire the mutex instead.
     {
@@ -294,13 +316,10 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR lpCmdLine, int) {
     // Ensure only one background instance of VKey runs at a time.
     // We check this AFTER subprocess routing so settings/macro dialogs
     // can spawn freely, but a second background process cannot.
-    // The mutex name is SHARED with the Classic/Lite build (main_lite.cpp) on
-    // purpose: the Sciter and Classic editions are mutually exclusive — running
-    // one blocks the other. Do NOT rename this without updating main_lite.cpp.
     // NOTE: Use default DACL (nullptr). MakeCreatorOnlySecurityAttributes() uses
     // CO (Creator Owner) SID which does NOT resolve for non-container objects like
     // mutexes — second instance gets ERROR_ACCESS_DENIED instead of ERROR_ALREADY_EXISTS.
-    HANDLE hMutex = CreateMutexW(nullptr, TRUE, L"Local\\VKey_Main_Mutex");
+    HANDLE hMutex = CreateMutexW(nullptr, TRUE, MAIN_MUTEX_NAME);
     if (GetLastError() == ERROR_ALREADY_EXISTS) {
         if (isAdminRestart) {
             // Admin-restart path: old instance is in the middle of cleanup.
@@ -316,24 +335,8 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR lpCmdLine, int) {
             NEXTKEY_LOG(L"Admin-restart: mutex ownership acquired (%s)",
                          r == WAIT_ABANDONED ? L"abandoned" : L"released");
         } else {
-            // Another background instance is already running.
-            // Surface the settings dialog of the existing instance to indicate the app is active.
-            HWND existingTrayWnd = FindWindowW(L"VKeyTrayClass", nullptr);
-            if (existingTrayWnd) {
-                // Hand our foreground privilege to the existing instance (and to
-                // the settings subprocess it spawns) before asking it to show the
-                // dialog — it is a background process and cannot take foreground
-                // on its own. Focusing the dialog from here instead would race:
-                // the posted message has not been handled yet, so the window
-                // usually does not exist at this point.
-                DWORD existingPid = 0;
-                GetWindowThreadProcessId(existingTrayWnd, &existingPid);
-                if (existingPid != 0) {
-                    AllowSetForegroundWindow(existingPid);
-                }
-                PostMessageW(existingTrayWnd, WM_VKEY_SHOW_SETTINGS, 0, 0);
-            }
-
+            // Another instance took the mutex after the check above.
+            ShowRunningInstance(lpCmdLine);
             NEXTKEY_LOG(L"Another instance is already running. Exiting.");
             CloseHandle(hMutex);
             return 0;
@@ -472,13 +475,19 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR lpCmdLine, int) {
     // TSF_ACTIVE   = DLL consumes keys (foreground app in TSF list).
     // TSF_READONLY = DLL publishes HookContextAnchor for auto-cap (ordinary app).
     g_hookEngine.SetTsfModeCallback([](
-            bool tsfActive, bool tsfReadonly, bool shouldActivateProfile) {
+            bool tsfActive, bool tsfReadonly, bool shouldActivateProfile,
+            bool isRealWindow) {
         g_sharedState.SetOrClearFlag(SharedFlags::TSF_ACTIVE, tsfActive);
         g_sharedState.SetOrClearFlag(SharedFlags::TSF_READONLY, tsfReadonly);
         // Tray icon: show the colored "T" indicator while a TSF app is focused,
         // and revert to V/E when it isn't. Deferred to the tray message thread.
+        // Helper windows are skipped: clicking the tray from a TSF app would
+        // otherwise drop the "T" until focus returns, and the tray menu of a
+        // TSF app would flash it over a hook app (#40).
         if (HWND tsfTrayWnd = g_trayIcon.GetMessageWindow()) {
-            PostMessageW(tsfTrayWnd, WM_VKEY_TRAY_TSF_SYNC, tsfActive ? 1 : 0, 0);
+            if (isRealWindow) {
+                PostMessageW(tsfTrayWnd, WM_VKEY_TRAY_TSF_SYNC, tsfActive ? 1 : 0, 0);
+            }
             // #209 (Shzr0 2026-07-04): re-assert TIP selection on focus INTO a
             // new TSF target. Startup-only activation left selection unrecoverable
             // when Windows/the user flipped the Input Indicator mid-session
@@ -549,6 +558,10 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR lpCmdLine, int) {
         if (!committedConfig) return false;
         SignalConfigChange(false, committedConfig->GetSpellCheckLevel());
         g_mainThreadWorker.Signal();
+        // Its own copy of the Advanced checkbox is stale now and would be saved back.
+        if (HWND settingsWnd = GetSettingsHwnd()) {
+            PostMessageW(settingsWnd, WM_VKEY_LEXICON_COMMITTED, 0, 0);
+        }
         return true;
     });
 
@@ -674,6 +687,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR lpCmdLine, int) {
 
     // Show post-update notification (after tray icon is ready)
     if (updateJustCompleted) {
+        SetTimer(nullptr, 0, 4500, OfferCompanionReinstall);  // after the toast below
         std::thread([]() {
             try {
                 Sleep(1000);
@@ -842,8 +856,8 @@ static void ApplySpellCheckLevel(SpellCheckLevel newLevel) {
                                CREATE_BREAKAWAY_FROM_JOB, nullptr, nullptr, &si, &pi)) {
                 CloseHandle(pi.hProcess);
                 CloseHandle(pi.hThread);
+                PostMessageW(g_trayIcon.GetMessageWindow(), WM_CLOSE, 0, 0);
             }
-            PostMessageW(g_trayIcon.GetMessageWindow(), WM_CLOSE, 0, 0);
             return;
         }
     }
@@ -853,6 +867,7 @@ static void ApplySpellCheckLevel(SpellCheckLevel newLevel) {
 }
 
 void OnMenuCommand(TrayMenuId id) {
+    FlushSettings();
     switch (id) {
         case TrayMenuId::Settings:
             SpawnSettingsSubprocess();

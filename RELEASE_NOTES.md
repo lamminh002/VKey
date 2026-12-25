@@ -1,45 +1,39 @@
-# VKey v4.4.0 🚀
+# VKey v4.4.1 🚀
 
-Bản cập nhật tập trung vào **gõ tắt**, **khả năng tương thích với phần mềm khác** và **độ ổn định khi gõ nhanh**. Cách dùng từng tùy chọn xem trong [Hướng dẫn sử dụng](https://github.com/phatMT97/VKey/blob/Main/docs/GUIDE.md).
+Bản cập nhật giúp VKey **ít sửa nhầm tiếng Anh hơn**, gõ ổn định hơn và có thêm **bản cho Windows on ARM**. Cách dùng từng tùy chọn xem trong [Hướng dẫn sử dụng](https://github.com/phatMT97/VKey/blob/Main/docs/GUIDE.md).
 
-## Tổng quan
+## ✨ Tính năng mới
 
-### ✨ Tính năng mới
+- **Windows on ARM:** máy dùng chip ARM như Snapdragon tải `VKey-arm64.zip` hoặc `VKeyClassic-arm64.zip`. Máy thường vẫn dùng bản `x64` như trước.
+- **Cốc Cốc:** extension [VKey Browser](https://github.com/phatMT97/VKey-Browser) giờ dùng được trên Cốc Cốc. Xem [hướng dẫn](https://github.com/phatMT97/VKey/blob/Main/docs/BROWSER_EXTENSION.md).
 
-- **Hoàn tác gõ tắt bằng Backspace:** gõ `bbh` → `bún bò Huế`, nhấn Backspace để trở về `bbh`, kể cả khi đã gõ tiếp vài từ rồi xoá ngược về. Bật trong phần **Gõ tắt**. ([#264](https://github.com/phatMT97/VKey/issues/264), [#287](https://github.com/phatMT97/VKey/issues/287))
-- **Viết hoa theo từ gõ tắt:** `BBH` → `BÚN BÒ HUẾ`, `Bbh` → `Bún bò Huế`. Muốn ra `Bún Bò Huế` như bản cũ thì bật **Viết hoa đầu từng từ**. ([#265](https://github.com/phatMT97/VKey/issues/265))
-- **Khởi động lại VKey** từ menu chuột phải ở khay hệ thống, dùng khi game hay phần mềm khác chiếm mất bàn phím. ([#274](https://github.com/phatMT97/VKey/issues/274))
-- **Trì hoãn khởi động cùng Windows** (0–60 giây, nên dùng 3–5 giây) trong tab **Hệ thống**. ([#274](https://github.com/phatMT97/VKey/issues/274))
-- **Kiểu gửi "Tương thích WebView App"** cho ứng dụng WebView2 / Tauri bị mất chữ khi gõ.
-- **Biểu tượng VKey trên thanh tác vụ** thay cho chữ "ENG" khi dùng chế độ TSF.
+## 🛠️ Cải thiện và sửa lỗi
 
-### 🛠️ Cải thiện và sửa lỗi
-
-- Gõ ổn định hơn khi gõ nhanh; sửa nhiều trường hợp đặt dấu sai, nuốt phím và thêm dấu nhầm vào từ tiếng Anh. ([#267](https://github.com/phatMT97/VKey/issues/267), [#272](https://github.com/phatMT97/VKey/issues/272), [#278](https://github.com/phatMT97/VKey/issues/278), [#281](https://github.com/phatMT97/VKey/issues/281))
-- Gõ tắt bung đúng hơn khi dùng VNI, gõ tắt phụ âm và sau khi xoá sửa.
-- Tương thích tốt hơn với Chrome, Edge, Excel, ứng dụng Electron, PhraseExpress/AutoText, AutoHotkey và FastStone Capture. ([#273](https://github.com/phatMT97/VKey/issues/273), [#274](https://github.com/phatMT97/VKey/issues/274), [#280](https://github.com/phatMT97/VKey/issues/280))
-- Kiểu gửi Clipboard và chế độ game hoạt động ổn định hơn.
-- Sửa lỗi không tự khởi động cùng Windows khi chạy quyền Administrator ([#261](https://github.com/phatMT97/VKey/issues/261)) và lỗi double-click icon khay làm đổi nhầm V/E ([#266](https://github.com/phatMT97/VKey/issues/266)).
+- Gõ ổn định hơn, sửa một số trường hợp đặt dấu sai như `yen16` → `yến`.
+- **Hoàn tác gõ tắt:** Backspace lần đầu chỉ xoá dấu cách hoặc dấu câu vừa gõ, lần thứ hai mới trở về từ gõ tắt. ([#264](https://github.com/phatMT97/VKey/issues/264))
+- Chế độ V/E không còn tự đổi khi bấm khay hệ thống hoặc sau khi rời ứng dụng loại trừ. ([#40](https://github.com/phatMT97/VKey/issues/40))
+- Chế độ TSF dùng được kiểu gõ **Telex + VNI** và **Tự định nghĩa**.
+- **Chuyển mã nhanh** dùng được ở nhiều ứng dụng hơn và không làm mất ảnh hoặc file đang copy.
+- Nhập danh sách từ file hỏi rõ **Thêm vào** hay **Thay thế**. ([#288](https://github.com/phatMT97/VKey/issues/288))
+- Biểu tượng V/E của extension trên trình duyệt đổi nhanh hơn.
+- Cải thiện giao diện và sửa nhiều lỗi nhỏ.
 
 ## Riêng bản Sciter
 
-- **Kiểm tra chính tả nâng cao** (engine `engine-v1.1.1`):
-  - **Hiểu ngữ cảnh câu (thử nghiệm, mới áp dụng cho một số từ):** cùng gõ `ddieu`, bình thường ra `điều`, nhưng gõ sau chữ `nói` thì ra `nói điêu`.
-  - Sửa nguyên âm gõ đảo thứ tự, không còn sửa nhầm tên miền như `draw.io`; engine nhanh và nhẹ hơn.
-- **Tự chọn màu giao diện:** thêm **Màu nhấn** và **Màu tiêu đề** trong **Hệ thống → Icon & màu giao diện**. ([#286](https://github.com/phatMT97/VKey/issues/286))
-- Giao diện sáng dễ nhìn hơn; cửa sổ phụ, trạng thái ghim và bảng chọn màu hoạt động ổn định hơn. ([#266](https://github.com/phatMT97/VKey/issues/266), [#286](https://github.com/phatMT97/VKey/issues/286))
-- Cập nhật Sciter lên 6.0.5.6.
+- **Kiểm tra chính tả nâng cao** không còn sửa nhầm nhiều từ tiếng Anh khi gõ Telex: `error`, `issue`, `office`, `current`, `things`, `OKR` giờ giữ nguyên.
+- Cũng ở chế độ này, đặt dấu đúng hơn, như `ro26i` → `rồi`, `tha16y` → `thấy`; xoá vài chữ cuối rồi gõ lại ít bị mất dấu hơn.
 
 ## Riêng bản Classic
 
-- Sửa một số lỗi UI.
+- Sửa một số lỗi giao diện. ([#266](https://github.com/phatMT97/VKey/issues/266))
 
 ## Lưu ý khi nâng cấp
 
-- Đang dùng TSF từ bản cũ: tắt rồi bật lại **Dùng TSF cho ứng dụng** một lần (cần quyền quản trị) để biểu tượng trên thanh tác vụ xuất hiện.
-- Đã bật **Chạy với quyền Admin** mà VKey không tự khởi động, hoặc **Trì hoãn khởi động** không có tác dụng: tắt rồi bật lại **Chạy với quyền Admin** trong tab **Hệ thống**.
-- Phím tắt "Tạm tắt / bật bộ gõ" đổi tên thành **Tạm tắt bộ gõ** và giờ giữ nguyên chữ đang hiện trên màn hình. ([#282](https://github.com/phatMT97/VKey/issues/282))
-- Chế độ TSF trong Legcord: không còn lặp chữ khi gõ tiếp vào một từ đã gõ xong; đổi lại, trong Legcord không sửa dấu được cho từ đã gõ xong. ([#245](https://github.com/phatMT97/VKey/issues/245))
+- **Đang dùng Kiểm tra chính tả nâng cao:** lần đầu mở VKey sau khi cập nhật sẽ có hộp hỏi cài lại engine, chọn **Tải và cài đặt tự động**.
+- **Đang dùng extension VKey Browser:** đóng hẳn trình duyệt trước khi cập nhật lần này. Các lần sau không cần nữa.
+- **Dùng Cốc Cốc:** cập nhật cả VKey lẫn extension.
+- **BS giữ chữ khi có gợi ý** đổi tên thành **Không chèn ký tự mồi**. Nên tắt, trừ khi bạn bị mất chữ ở ô Email hoặc OTP. Xem [hướng dẫn](https://github.com/phatMT97/VKey/blob/Main/docs/GUIDE.md#backspace-suggest). ([#277](https://github.com/phatMT97/VKey/discussions/277))
+- **Máy ARM đang chạy bản x64:** muốn chuyển sang bản ARM64 thì tải về và cài thủ công một lần.
 
 ## Chữ ký số
 

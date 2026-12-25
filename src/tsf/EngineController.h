@@ -103,11 +103,6 @@ public:
         return activeConfig_.escRestoreRawEnabled;
     }
 
-    /// Whether "BS keeps chars on suggest" is enabled in current config snapshot.
-    [[nodiscard]] bool IsSuggestKeepCharsEnabled() const noexcept {
-        return activeConfig_.suggestKeepChars;
-    }
-
     [[nodiscard]] bool HasNonEmptySelection(ITfContext* pContext);
     /// Commit-undo state machine for ESC-restore-raw post-BS (design 2026-05-17).
     /// Mirrors HookEngine's state machine but lighter — single-entry cache, no replay.
@@ -299,6 +294,11 @@ private:
     void ReloadMacros(uint8_t generation);
 #ifdef VKEY_USE_RUST_ENGINE
     void RefreshUserDictionarySnapshot(uint32_t epoch, uint8_t generation, bool allowDiskRead);
+    /// Stages one complete lexicon for the word-boundary promotion. `dictionary` is
+    /// null when the C++ engine is going to be used.
+    void StageLexiconSnapshot(bool spellSuggestEnabled,
+                              std::vector<std::wstring> spellExclusions,
+                              std::shared_ptr<const RustUserDictionarySnapshot> dictionary);
     [[nodiscard]] bool TryAttachUserDictionary();
 #endif
     void ClearMacroTrackingAfterCommit() noexcept;
