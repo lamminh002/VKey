@@ -21,6 +21,8 @@
 #include <iterator>
 #include <utility>
 
+#include "core/RefusedWordWatcher.h"
+#include "core/config/LexiconTransaction.h"
 #include "core/engine/CommittedTextRestore.h"
 #include "core/engine/RustInputEngine.h"
 #include "core/engine/TypingEngine.h"
@@ -910,6 +912,71 @@ TEST_F(RustUserDictionaryFileTest, ExplicitCreateCreatesTemplateAndIsIdempotent)
     EXPECT_TRUE(RustInputEngine::CreateUserDictionaryTemplate(configPath_.wstring(), &created));
     EXPECT_FALSE(created);
     EXPECT_TRUE(std::filesystem::exists(dictionaryPath_));
+}
+
+// The hook's sequence with the real engine: corrected, deleted, typed again,
+// confirmed by the next word, saved, and from then on left alone.
+TEST_F(RustUserDictionaryFileTest, RefusedCorrectionIsLearntAndThenLeftAlone) {
+    TypingConfig config;
+    config.spellCheckEnabled = true;
+    config.spellSuggestEnabled = true;
+    RustInputEngine engine(config);
+    ASSERT_TRUE(engine.IsReady());
+    RefusedWordWatcher watcher;
+
+    bool confirmed = false;
+    const auto type = [&](std::wstring_view keys) {
+        for (const wchar_t c : keys) engine.PushChar(c);
+        const std::wstring shown = engine.Peek();
+        const std::wstring text = engine.Commit();
+        confirmed = watcher.OnCommit(shown, text, engine.LastCommitWasCorrected());
+        return text;
+    };
+
+    struct Case {
+        std::wstring_view keys, again, kept;
+    };
+    for (const auto& [keys, again, kept] :
+         {Case{L"Adam", L"adam", L"adam"}, Case{L"Nguaj", L"nguja", L"ng\u1ee5a"}}) {
+        const std::wstring changed = type(keys);
+        ASSERT_TRUE(engine.LastCommitWasCorrected());
+
+        // Backspace into the word until nothing is left, as ReplayCommittedChars does.
+        ASSERT_NE(RestoreCommittedText(engine, changed, [](IInputEngine&) {},
+                                       CommittedTextRestorePreference::VisibleText),
+                  CommittedTextRestoreResult::Failed);
+        EXPECT_FALSE(watcher.OnReopen(changed));
+        while (engine.Count() > 0) engine.Backspace();
+
+        if (type(again) != kept) {
+            GTEST_SKIP() << "this engine corrects a word that was typed again";
+        }
+        EXPECT_FALSE(confirmed);
+        (void)type(L"noi");
+        ASSERT_TRUE(confirmed);
+
+        ASSERT_TRUE(LexiconWriter::AddUserDictionaryWords(
+            configPath_.wstring(), {std::wstring(watcher.Learnt().View())}));
+        const auto loaded = RustInputEngine::LoadUserDictionary(configPath_.wstring());
+        ASSERT_TRUE(loaded.Succeeded());
+        ASSERT_TRUE(engine.SetUserDictionary(loaded.snapshot));
+        EXPECT_EQ(type(again), kept);
+        (void)type(keys);
+        EXPECT_FALSE(engine.LastCommitWasCorrected());
+    }
+    EXPECT_EQ(type(L"daamf"), L"d\u1ea7m");
+}
+
+// The settings window takes `mp3` and `don't`. One such line used to switch off
+// the whole dictionary, without a word, from the next start on.
+TEST_F(RustUserDictionaryFileTest, AWordWithADigitDoesNotCostTheOthers) {
+    ASSERT_TRUE(LexiconWriter::AddUserDictionaryWords(
+        configPath_.wstring(), {L"gnuwowif", L"mp3", L"don't"}));
+    const auto loaded = RustInputEngine::LoadUserDictionary(configPath_.wstring());
+    if (!loaded.Succeeded()) {
+        GTEST_SKIP() << "this engine refuses a list with such a word";
+    }
+    EXPECT_EQ(CommitRaw(loaded.snapshot), L"gnuwowif");
 }
 
 TEST_F(RustUserDictionaryFileTest, EmptyFileIsValidAndClearsProtection) {

@@ -26,7 +26,7 @@ SpellExclusionsDialog::SpellExclusionsDialog(HWND parent)
     : SciterSubDialog({
         L"this://app/spellexclusions/spellexclusions.html",
         L"VKey - Spell Exclusions",
-        kBaseWidth, kBaseHeight, parent, false, 36, 40, true
+        kBaseWidth, kBaseHeight, parent
     }) {
     loadData();
     populateUI();
@@ -37,6 +37,7 @@ LRESULT SpellExclusionsDialog::onCustomMessage(HWND hwnd, UINT msg, WPARAM wPara
         PostMessage(hwnd, WM_CLOSE, 0, 0);
         return 0;
     }
+    if (msg == WM_ACTIVATE && LOWORD(wParam) != WA_INACTIVE) showWordsLearntMeanwhile();
     return -1;
 }
 
@@ -60,10 +61,23 @@ bool SpellExclusionsDialog::loadData() {
     const TypingConfig config = loadedConfig.value_or(TypingConfig{});
     spellSuggestEnabled_ = config.spellSuggestEnabled;
     spellExclusions_ = config.spellExclusions;
+    learnRefusedWords_ = config.learnRefusedWords;
     userDictWords_ = std::move(loadedWords);
+    savedDictWords_ = userDictWords_;
     dataLoaded_ = true;
-    modified_ = false;
     return true;
+}
+
+void SpellExclusionsDialog::showWordsLearntMeanwhile() {
+    if (!dataLoaded_) return;
+    std::vector<std::wstring> onDisk;
+    if (!LexiconReader::LoadUserDictionaryWordsLocked(ConfigManager::GetConfigPath(), onDisk) ||
+        onDisk == savedDictWords_) {
+        return;
+    }
+    userDictWords_ = std::move(onDisk);
+    savedDictWords_ = userDictWords_;
+    populateList(0);
 }
 
 void SpellExclusionsDialog::populateUI() {
@@ -77,7 +91,8 @@ void SpellExclusionsDialog::populateUI() {
         exclArr.append(sciter::value(e.c_str()));
     }
 
-    call_function("setInitialData", sciter::value(spellSuggestEnabled_), userWordsArr, exclArr);
+    call_function("setInitialData", sciter::value(spellSuggestEnabled_), userWordsArr, exclArr,
+                  sciter::value(learnRefusedWords_));
     if (!dataLoaded_) {
         call_function("showFieldError", sciter::value(S(StringId::LEXICON_LOAD_FAILED)));
     }
@@ -153,17 +168,22 @@ bool SpellExclusionsDialog::handle_event(HELEMENT he, BEHAVIOR_EVENT_PARAMS& par
                     importEntries(targetList);
                 } else if (action == L"export") {
                     exportEntries(targetList);
-                } else if (action == L"reload") {
-                    reloadData();
-                } else if (action == L"save") {
-                    (void)saveAndApply();
                 } else if (action == L"toggle_suggest") {
                     element sugEl = root.find_first("#val-spell-suggest");
                     if (sugEl.is_valid()) {
                         sciter::value sv = sugEl.get_value();
                         if (sv.is_string()) {
                             spellSuggestEnabled_ = (sv.get<std::wstring>() == L"1");
-                            (void)saveAndApply(false);
+                            (void)saveAndApply();
+                        }
+                    }
+                } else if (action == L"toggle_learn") {
+                    element learnEl = root.find_first("#val-learn-refused");
+                    if (learnEl.is_valid()) {
+                        sciter::value lv = learnEl.get_value();
+                        if (lv.is_string()) {
+                            learnRefusedWords_ = (lv.get<std::wstring>() == L"1");
+                            (void)saveAndApply();
                         }
                     }
                 } else if (action == L"close") {
@@ -198,7 +218,7 @@ void SpellExclusionsDialog::addEntry(int targetList, const std::wstring& text) {
         }
         userDictWords_.push_back(normalized);
         std::sort(userDictWords_.begin(), userDictWords_.end());
-        (void)saveAndApply(false);
+        (void)saveAndApply();
     } else {
         // Spell Exclusions
         std::wstring normalized;
@@ -221,7 +241,7 @@ void SpellExclusionsDialog::addEntry(int targetList, const std::wstring& text) {
         if (canon.Succeeded()) {
             spellExclusions_ = std::move(canon.entries);
         }
-        (void)saveAndApply(false);
+        (void)saveAndApply();
     }
 }
 
@@ -237,7 +257,7 @@ void SpellExclusionsDialog::editEntry(int targetList, int index, const std::wstr
         userDictWords_[index] = normalized;
         std::sort(userDictWords_.begin(), userDictWords_.end());
         userDictWords_.erase(std::unique(userDictWords_.begin(), userDictWords_.end()), userDictWords_.end());
-        (void)saveAndApply(false);
+        (void)saveAndApply();
     } else {
         if (index < 0 || index >= static_cast<int>(spellExclusions_.size())) return;
         std::wstring normalized;
@@ -251,7 +271,7 @@ void SpellExclusionsDialog::editEntry(int targetList, int index, const std::wstr
         if (canon.Succeeded()) {
             spellExclusions_ = std::move(canon.entries);
         }
-        (void)saveAndApply(false);
+        (void)saveAndApply();
     }
 }
 
@@ -259,12 +279,12 @@ void SpellExclusionsDialog::deleteEntry(int targetList, int index) {
     if (targetList == 0) {
         if (index >= 0 && index < static_cast<int>(userDictWords_.size())) {
             userDictWords_.erase(userDictWords_.begin() + index);
-            (void)saveAndApply(false);
+            (void)saveAndApply();
         }
     } else {
         if (index >= 0 && index < static_cast<int>(spellExclusions_.size())) {
             spellExclusions_.erase(spellExclusions_.begin() + index);
-            (void)saveAndApply(false);
+            (void)saveAndApply();
         }
     }
 }
@@ -299,7 +319,7 @@ void SpellExclusionsDialog::importEntries(int targetList) {
             return;
         }
         userDictWords_ = std::move(res.entries);
-        (void)saveAndApply(false);
+        (void)saveAndApply();
         call_function("showSuccessToast", sciter::value(S(StringId::LEXICON_DICT_IMPORTED)));
     } else {
         auto res = LexiconValidator::ParseAndValidateSpellExclusionsText(content, append ? &spellExclusions_ : nullptr, append);
@@ -312,7 +332,7 @@ void SpellExclusionsDialog::importEntries(int targetList) {
             return;
         }
         spellExclusions_ = std::move(res.entries);
-        (void)saveAndApply(false);
+        (void)saveAndApply();
         call_function("showSuccessToast", sciter::value(S(StringId::LEXICON_EXCL_IMPORTED)));
     }
 }
@@ -345,25 +365,7 @@ void SpellExclusionsDialog::exportEntries(int targetList) {
     MessageBoxW(get_hwnd(), S(StringId::LEXICON_EXPORT_DONE), S(StringId::LEXICON_DONE_TITLE), MB_OK | MB_ICONINFORMATION);
 }
 
-void SpellExclusionsDialog::reloadData() {
-    if (modified_) {
-        int choice = MessageBoxW(
-            get_hwnd(),
-            L"Các thay đổi chưa lưu sẽ bị hủy bỏ. Bạn có chắc chắn muốn nạp lại từ đĩa?",
-            L"Nạp lại",
-            MB_YESNO | MB_ICONQUESTION
-        );
-        if (choice != IDYES) return;
-    }
-    if (loadData()) {
-        populateUI();
-        call_function("showSuccessToast", sciter::value(L"Đã nạp lại dữ liệu từ đĩa."));
-    } else {
-        MessageBoxW(get_hwnd(), L"Không thể nạp từ điển và cấu hình.", L"Lỗi đọc dữ liệu", MB_OK | MB_ICONERROR);
-    }
-}
-
-bool SpellExclusionsDialog::saveAndApply(bool showToast) {
+bool SpellExclusionsDialog::saveAndApply() {
     if (!dataLoaded_) {
         MessageBoxW(get_hwnd(), S(StringId::LEXICON_NOT_LOADED), S(StringId::LEXICON_READ_ERROR_TITLE), MB_OK | MB_ICONERROR);
         return false;
@@ -378,14 +380,29 @@ bool SpellExclusionsDialog::saveAndApply(bool showToast) {
     }
     spellExclusions_ = std::move(canon.entries);
 
-    const bool ok = LexiconWriter::CommitLexiconUpdate(
-        configPath, spellSuggestEnabled_, spellExclusions_, userDictWords_);
+    bool ok = false;
+    {
+        // Held across read and write so no word can be learnt in between; let go
+        // before ApplyCommittedLexicon, which makes the main process take it.
+        LexiconSyncLock lock;
+        std::vector<std::wstring> onDisk;
+        if (lock.IsLocked() &&
+            LexiconReader::LoadUserDictionaryWordsLocked(configPath, onDisk)) {
+            auto words = LexiconValidator::KeepWordsAddedElsewhere(
+                userDictWords_, savedDictWords_, onDisk);
+            std::sort(words.begin(), words.end());
+            ok = LexiconWriter::CommitLexiconUpdate(
+                configPath, spellSuggestEnabled_, spellExclusions_, words, learnRefusedWords_);
+            if (ok) {
+                userDictWords_ = std::move(words);
+                savedDictWords_ = userDictWords_;
+            }
+        }
+    }
     if (!ok) {
         MessageBoxW(get_hwnd(), S(StringId::LEXICON_SAVE_FAILED), S(StringId::LEXICON_SAVE_FAILED_TITLE), MB_OK | MB_ICONERROR);
         return false;
     }
-
-    modified_ = false;
 
     if (!ApplyCommittedLexicon()) {
         MessageBoxW(
@@ -398,9 +415,6 @@ bool SpellExclusionsDialog::saveAndApply(bool showToast) {
 
     populateList(0);
     populateList(1);
-    if (showToast) {
-        call_function("showSuccessToast", sciter::value(L"Đã lưu & áp dụng thành công!"));
-    }
     return true;
 }
 

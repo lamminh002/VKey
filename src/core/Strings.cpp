@@ -28,7 +28,7 @@ static const wchar_t* const kVietnamese[] = {
     L"Nhập danh sách ứng dụng",                      // APP_LIST_IMPORT_TITLE
     L"Xuất danh sách ứng dụng",                      // APP_LIST_EXPORT_TITLE
     L"Ứng dụng (*.exe)\0*.exe\0Tất cả (*.*)\0*.*\0", // APP_FILE_FILTER
-    L"VKey - Tùy chỉnh icon",                        // ICON_SETTINGS_WINDOW_TITLE
+    L"VKey - Tuỳ chỉnh icon",                        // ICON_SETTINGS_WINDOW_TITLE
     L"Bật Tiếng Việt",                               // MENU_TOGGLE_VIET
     L"Bật kiểm tra chính tả",                        // MENU_SPELL_CHECK
     L"Lưu chế độ gõ theo app",                       // MENU_SMART_SWITCH
@@ -99,7 +99,7 @@ static const wchar_t* const kVietnamese[] = {
     L"Thêm vào danh sách hiện tại hay thay thế toàn bộ?", // IMPORT_MODE_PROMPT
     L"Thêm vào",                                     // IMPORT_MODE_APPEND
     L"Thay thế",                                     // IMPORT_MODE_REPLACE
-    L"Hủy",                                          // IMPORT_MODE_CANCEL
+    L"Huỷ",                                          // IMPORT_MODE_CANCEL
     L"Không thể mở file để nạp dữ liệu.",                // IMPORT_FILE_OPEN_FAILED
     L"Không đọc được mục hợp lệ nào trong file.\nDữ liệu hiện tại được giữ nguyên.", // IMPORT_NOTHING_VALID
     L"Không thể ghi file để xuất dữ liệu.",              // EXPORT_FILE_WRITE_FAILED
@@ -150,6 +150,7 @@ static const wchar_t* const kVietnamese[] = {
     L"Đã tắt tiện ích Hỗ trợ trình duyệt (Browser Host).", // BROWSER_EXT_STOPPED_BODY
     L"Đã bật tiện ích Hỗ trợ trình duyệt (Browser Host).\nCác trình duyệt được hỗ trợ sẽ tự động kết nối với VKey.", // BROWSER_EXT_ENABLED_BODY
     L"Cấu hình hiện tại đã được sao lưu thành công tại:\n%s\n\nỨng dụng sẽ tự động đóng để tiến hành cập nhật.", // UPDATE_BACKUP_SUCCESS
+#ifdef VKEY_USE_RUST_ENGINE
     L"Cần VKey Engine",                              // SPELL_ADVANCED_REQUIRED_TITLE
     L"Chế độ Nâng cao cần vkey_engine.dll đúng phiên bản. VKey luôn kiểm tra tính toàn vẹn của file trước khi nạp.", // SPELL_ADVANCED_DOWNLOAD_PROMPT
     L"Tải và cài đặt tự động\nTải đúng engine từ GitHub và xác minh trước khi sử dụng.", // SPELL_ADVANCED_DOWNLOAD_AUTO
@@ -170,8 +171,9 @@ static const wchar_t* const kVietnamese[] = {
     L"Không thể cài vkey_engine.dll cạnh VKey. Hãy đóng các phiên bản VKey khác và kiểm tra quyền ghi của thư mục rồi thử lại.", // SPELL_ADVANCED_INSTALL_FAILED
     L"Bạn cần khởi động lại VKey để giải phóng VKey Engine khỏi bộ nhớ.\nBạn có muốn khởi động lại VKey ngay?",  // SPELL_ADVANCED_CLOSE_APP
     L"Chế độ Nâng cao sử dụng VKey Engine (Rust).\nKhởi động lại VKey để engine được nạp cho cả những ứng dụng đang mở.\nBạn có muốn khởi động lại VKey ngay?",  // SPELL_ADVANCED_LOAD_APP
-    L"Bạn có muốn xóa gõ tắt này không?",             // MACRO_CONFIRM_DELETE
-    L"Bạn có chắc chắn muốn xóa %d từ gõ tắt đã chọn?", // MACRO_CONFIRM_DELETE_MULTI
+#endif
+    L"Bạn có muốn xoá gõ tắt này không?",             // MACRO_CONFIRM_DELETE
+    L"Bạn có chắc chắn muốn xoá %d từ gõ tắt đã chọn?", // MACRO_CONFIRM_DELETE_MULTI
 };
 
 // English string table
@@ -316,6 +318,7 @@ static const wchar_t* const kEnglish[] = {
     L"Browser Integration (Browser Host) disabled.", // BROWSER_EXT_STOPPED_BODY
     L"Browser Integration (Browser Host) enabled.\nSupported browsers will automatically connect to VKey.", // BROWSER_EXT_ENABLED_BODY
     L"Your current configuration has been backed up at:\n%s\n\nThe application will automatically close to perform the update.", // UPDATE_BACKUP_SUCCESS
+#ifdef VKEY_USE_RUST_ENGINE
     L"VKey Engine required",                         // SPELL_ADVANCED_REQUIRED_TITLE
     L"Advanced mode requires the correct version of vkey_engine.dll. VKey always verifies the file's integrity before loading it.", // SPELL_ADVANCED_DOWNLOAD_PROMPT
     L"Download and install automatically\nDownload the exact engine from GitHub and verify it before use.", // SPELL_ADVANCED_DOWNLOAD_AUTO
@@ -336,6 +339,7 @@ static const wchar_t* const kEnglish[] = {
     L"Unable to install vkey_engine.dll next to VKey. Close other VKey instances, check the folder's write permission, and try again.", // SPELL_ADVANCED_INSTALL_FAILED
     L"VKey needs to restart to release VKey Engine from memory.\nDo you want to restart VKey now?",  // SPELL_ADVANCED_CLOSE_APP
     L"Advanced mode uses VKey Engine (Rust).\nRestart VKey so the engine also loads for apps that are already open.\nDo you want to restart VKey now?",  // SPELL_ADVANCED_LOAD_APP
+#endif
     L"Delete this shortcut?",                        // MACRO_CONFIRM_DELETE
     L"Delete the %d selected shortcuts?",            // MACRO_CONFIRM_DELETE_MULTI
 };

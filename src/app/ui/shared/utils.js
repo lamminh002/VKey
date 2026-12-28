@@ -5,20 +5,8 @@
 // SUBDIALOG INIT - Common setup for subdialog windows
 // ============================================
 
-// Common subdialog initialization (blur + theme + scrollbar + i18n)
-// Theme is set by C++ via body class before JS runs; JS reads it here.
-// Translations are deferred to next frame so C++ can set lang="en" after load().
-function initSubDialog(scrollSelector) {
-    var isDark = document.body.classList.contains("dark");
-    requestAnimationFrame(function() {
-        if (!document.body.classList.contains("win10")) {
-            Window.this.blurBehind = (document.body.classList.contains("dark") ? "dark" : "light") + " source-auto";
-        } else {
-            Window.this.blurBehind = "none";
-        }
-    });
-
-    if (scrollSelector) initializeScrollbarResize(scrollSelector);
+// Translations wait for the next frame so C++ can set lang="en" after load().
+function initSubDialog() {
     requestAnimationFrame(function() {
         if (typeof applyTranslations === "function") applyTranslations();
     });
@@ -32,89 +20,9 @@ function getThemeBackgroundColor(isDark, opacity) {
     return "rgba(" + baseRgb + ", " + opacity + ")";
 }
 
-// Set background opacity (called from C++ via call_function)
-// Shared between all subdialogs that use frosted glass effect
-function setBackgroundOpacity(value) {
-    var opacity = value / 100;
-    var container = document.getElementById("main-container");
-    if (container) {
-        var isDark = document.body.classList.contains("dark");
-        container.style.backgroundColor = getThemeBackgroundColor(isDark, opacity);
-    }
-}
-
-// ============================================
-// SCROLLBAR RESIZE - Thin when idle, normal when scrolling
-// Sciter approach: Find scrollbar element and style directly
-// ============================================
-var scrollResizeTimeout = null;
-
-function initializeScrollbarResize(containerSelector) {
-    containerSelector = containerSelector || ".tab-body, .macro-list, .app-list";
-    var containers = document.querySelectorAll(containerSelector);
-
-    containers.forEach(function (container) {
-        // Find the scrollbar element inside container
-        var scrollbar = container.querySelector("scrollbar");
-
-        if (scrollbar) {
-            // Initially thin
-            setScrollbarThin(scrollbar);
-
-            // Expand on scroll
-            container.addEventListener("scroll", function () {
-                setScrollbarNormal(scrollbar);
-                resetShrinkTimer(scrollbar);
-            });
-
-            // Expand on mouse wheel
-            container.addEventListener("wheel", function () {
-                setScrollbarNormal(scrollbar);
-                resetShrinkTimer(scrollbar);
-            });
-
-            // Expand on hover
-            container.addEventListener("mouseenter", function () {
-                setScrollbarNormal(scrollbar);
-            });
-
-            // Shrink on leave
-            container.addEventListener("mouseleave", function () {
-                shrinkScrollbarDelayed(scrollbar, 500);
-            });
-        }
-    });
-}
-
-function setScrollbarThin(scrollbar) {
-    scrollbar.style.width = "2px";
-    scrollbar.style.opacity = "0.3";
-}
-
-function setScrollbarNormal(scrollbar) {
-    scrollbar.style.width = "6px";
-    scrollbar.style.opacity = "1";
-}
-
-function resetShrinkTimer(scrollbar) {
-    if (scrollResizeTimeout) {
-        clearTimeout(scrollResizeTimeout);
-        scrollResizeTimeout = null;
-    }
-}
-
-function shrinkScrollbarDelayed(scrollbar, delay) {
-    if (scrollResizeTimeout) {
-        clearTimeout(scrollResizeTimeout);
-    }
-    scrollResizeTimeout = setTimeout(function () {
-        setScrollbarThin(scrollbar);
-    }, delay);
-}
-
 // ============================================
 // RUNNING APPS DROPDOWN - Shared dropdown component
-// Used by excludedapps.js and appoverrides.js
+// Used by excludedapps.js, tsfapps.js and appoverrides.js
 // ============================================
 
 /**
@@ -132,7 +40,6 @@ function createRunningAppsDropdown(options) {
 
     // State
     var runningApps = [];
-    var runningAppsLoaded = false;
     var highlightedIndex = -1;
     var skipNextFocus = false;
 
@@ -179,19 +86,10 @@ function createRunningAppsDropdown(options) {
             }
         }
 
-        // Show message if no apps
+        // The typed app is not running. The list lies over the button that adds it,
+        // so it closes instead of saying so.
         if (filtered.length === 0) {
-            if (runningAppsLoaded && runningApps.length === 0) {
-                var msg = (typeof t === "function" && t("no_apps_found")) || "Không tìm thấy ứng dụng nào";
-                dropdown.innerHTML = '<div class="dropdown-empty">' + msg + '</div>';
-            } else if (query !== "") {
-                var msg = (typeof t === "function" && t("no_matching")) || "Không có kết quả phù hợp";
-                dropdown.innerHTML = '<div class="dropdown-empty">' + msg + '</div>';
-            } else {
-                hide();
-                return;
-            }
-            show();
+            hide();
             return;
         }
 
@@ -276,17 +174,13 @@ function createRunningAppsDropdown(options) {
         var input = getInput();
 
         if (input) {
-            // Focus: Request running apps from C++ (only first time)
+            // Focus: C++ answers through setApps(), which opens the list
             input.addEventListener("focus", function () {
                 if (skipNextFocus) {
                     skipNextFocus = false;
                     return;
                 }
-                if (!runningAppsLoaded) {
-                    if (triggerAction) triggerAction("get-running-apps");
-                } else {
-                    filterAndShow(input.value);
-                }
+                triggerAction("get-running-apps");
             });
 
             // Input: Filter dropdown as user types
@@ -304,6 +198,15 @@ function createRunningAppsDropdown(options) {
             });
         }
 
+        var refresh = document.getElementById("btn-refresh");
+        if (refresh) {
+            refresh.addEventListener("click", function (e) {
+                e.stopPropagation();  // or it counts as a click outside the list
+                input.focus();
+                triggerAction("get-running-apps");
+            });
+        }
+
         // Document click: Close dropdown if clicking outside
         document.addEventListener("click", function (e) {
             var input = getInput();
@@ -317,10 +220,7 @@ function createRunningAppsDropdown(options) {
     // Public API
     return {
         init: init,
-        show: show,
-        hide: hide,
         filterAndShow: filterAndShow,
-        selectItem: selectItem,
 
         // Called by C++ to set the list of running apps
         setApps: function (apps) {
@@ -330,22 +230,10 @@ function createRunningAppsDropdown(options) {
                     runningApps.push(apps[i]);
                 }
             }
-            runningAppsLoaded = true;
             var input = getInput();
             if (input) {
                 filterAndShow(input.value);
             }
-        },
-
-        // Reset cache (for refresh button)
-        resetCache: function () {
-            runningAppsLoaded = false;
-            runningApps = [];
-        },
-
-        // Check if apps are loaded
-        isLoaded: function () {
-            return runningAppsLoaded;
         }
     };
 }
@@ -378,6 +266,11 @@ function showToast(message) {
     var toast = document.createElement("div");
     toast.className = "vkey-toast";
     toast.textContent = message;
+    // It lies over the tabs and would take their clicks: Sciter ignores pointer-events.
+    // Not mouseenter: that also comes when it slides under a mouse at rest.
+    toast.onmousemove = function() {
+        toast.style.display = "none";
+    };
 
     // Append to body (so it's positioned relative to the window viewport)
     document.body.appendChild(toast);

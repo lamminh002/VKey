@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="vi" window-frame="transparent">
+<html lang="vi" window-frame="transparent" window-maximizable="false">
 
 <head>
     <meta charset="UTF-8">
@@ -19,7 +19,7 @@
 <body>
     <div class="container" id="main-container">
         <!-- Title Bar -->
-        <div class="title-bar">
+        <div class="title-bar" role="window-caption">
             <span class="title-text" id="dlg-title" data-i18n="lex.title">Từ điển & Loại trừ chính tả</span>
             <button class="btn-close" id="btn-close" title="Đóng" data-i18n-title="close">
                 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24"
@@ -33,19 +33,23 @@
 
         <!-- Main Content Section -->
         <div class="content-section">
-            <!-- Advanced Correction Toggle Card -->
-            <div class="settings-card advanced-toggle-card">
+            <!-- Segmented Tabs -->
+            <div class="segmented-tabs">
+                <button type="button" class="tab-btn active" id="tab-user-dict" data-i18n="lex.tab_user_dict">Từ điển cá nhân</button>
+                <button type="button" class="tab-btn" id="tab-spell-excl" data-i18n="lex.tab_spell_excl">Ngoại lệ viết tắt</button>
+            </div>
+
+            <!-- Advanced correction: belongs to the User Dictionary tab only -->
+            <div class="settings-card advanced-toggle-card" id="advanced-card">
                 <label class="trigger-checkbox-item">
                     <input type="checkbox" id="cfg-spell-suggest" checked>
                     <span class="checkbox-label font-bold" id="lbl-advanced-correction" data-i18n="lex.advanced_correction">Kiểm tra chính tả nâng cao</span>
                 </label>
                 <div class="hint-text" id="lbl-advanced-hint" data-i18n="lex.advanced_hint">Chống tự động sửa sai từ cá nhân (User Dictionary) khi dứt từ.</div>
-            </div>
-
-            <!-- Segmented Tabs -->
-            <div class="segmented-tabs">
-                <button type="button" class="tab-btn active" id="tab-user-dict" data-i18n="lex.tab_user_dict">Từ điển cá nhân</button>
-                <button type="button" class="tab-btn" id="tab-spell-excl" data-i18n="lex.tab_spell_excl">Ngoại lệ viết tắt</button>
+                <label class="trigger-checkbox-item" id="learn-refused-row">
+                    <input type="checkbox" id="cfg-learn-refused" checked>
+                    <span class="checkbox-label" data-i18n="lex.learn_refused">Tự ghi nhớ từ bạn xóa đi gõ lại</span>
+                </label>
             </div>
 
             <!-- Description Text -->
@@ -56,7 +60,7 @@
             <!-- Input & Actions Card -->
             <div class="settings-card input-card" id="editor-card">
                 <div class="setting-row">
-                    <span class="setting-label" id="lbl-word" data-i18n="se.word">Từ khóa</span>
+                    <span class="setting-label" id="lbl-word" data-i18n="se.word">Từ khoá</span>
                     <div class="input-container">
                         <input type="text" class="setting-input" id="entry-name" placeholder="vd: soà"
                             data-i18n-ph="lex.word_ph" autocomplete="off">
@@ -66,8 +70,8 @@
                 <div class="button-row editor-btn-row">
                     <button type="button" class="btn-action btn-primary" id="btn-add" data-i18n="add">+ Thêm</button>
                     <button type="button" class="btn-action btn-secondary" id="btn-edit" style="display:none;" data-i18n="m.btn_edit">✎ Sửa</button>
-                    <button type="button" class="btn-action btn-danger" id="btn-delete" style="display:none;" data-i18n="delete">- Xóa</button>
-                    <button type="button" class="btn-action btn-secondary" id="btn-deselect" style="display:none;" data-i18n="m.deselect">Hủy chọn</button>
+                    <button type="button" class="btn-action btn-danger" id="btn-delete" style="display:none;" data-i18n="delete">- Xoá</button>
+                    <button type="button" class="btn-action btn-secondary" id="btn-deselect" style="display:none;" data-i18n="m.deselect">Huỷ chọn</button>
                 </div>
             </div>
 
@@ -95,6 +99,7 @@
         <input type="hidden" id="val-entry-index" value="-1">
         <input type="hidden" id="val-entry-name" value="">
         <input type="hidden" id="val-spell-suggest" value="1">
+        <input type="hidden" id="val-learn-refused" value="1">
     </div>
 </body>
 

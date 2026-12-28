@@ -42,6 +42,22 @@ namespace NextKey::Classic {
 // wParam: 0=restore, 1=checking, 2=downloading
 constexpr UINT WM_UPDATE_BTN_STATE = WM_APP;
 
+namespace {
+
+/// The spell-check level is not in kSettings (see where its combo is created).
+[[nodiscard]] constexpr const wchar_t* SpellCheckLevelTooltip(bool english) noexcept {
+#if defined(VKEY_USE_RUST_ENGINE)
+    return english
+        ? L"Standard: no marks on English or misspelled words. Advanced: the same, and mistyped words are corrected when you press Space (ngfuyeen → nguyền)."
+        : L"Cơ bản: không đặt dấu vào từ tiếng Anh hoặc sai chính tả. Nâng cao: như Cơ bản, thêm tự sửa từ gõ sai khi nhấn Space (ngfuyeen → nguyền).";
+#else
+    return english ? L"Standard: no marks on English or misspelled words."
+                   : L"Cơ bản: không đặt dấu vào từ tiếng Anh hoặc sai chính tả.";
+#endif
+}
+
+}  // namespace
+
 // ════════════════════════════════════════════════════════════════════
 // Lifecycle
 // ════════════════════════════════════════════════════════════════════
@@ -961,19 +977,19 @@ void ClassicSettingsDialog::OnCommand(WPARAM wParam, LPARAM lParam) {
 
         case IDC_COMBO_SPELL_CHECK:
             if (code == CBN_SELCHANGE) {
-                SpellCheckLevel oldLevel = config_.GetSpellCheckLevel();
                 int sel = ComboBox_GetCurSel(comboSpellCheckLevel_);
 #if defined(VKEY_USE_RUST_ENGINE)
+                SpellCheckLevel oldLevel = config_.GetSpellCheckLevel();
                 constexpr int kMaxSpellCheckLevel = static_cast<int>(SpellCheckLevel::Advanced);
 #else
                 constexpr int kMaxSpellCheckLevel = static_cast<int>(SpellCheckLevel::Standard);
 #endif
                 if (sel >= 0 && sel <= kMaxSpellCheckLevel) {
                     SpellCheckLevel newLevel = static_cast<SpellCheckLevel>(sel);
+#if defined(VKEY_USE_RUST_ENGINE)
                     const bool enteringAdvanced = newLevel == SpellCheckLevel::Advanced &&
                                                   oldLevel != SpellCheckLevel::Advanced;
 
-#if defined(VKEY_USE_RUST_ENGINE)
                     if (enteringAdvanced) {
                         const AdvancedEngineStatus status = AdvancedEngineInstaller::EnsureInstalledWithUi(hwnd_);
                         if (status != AdvancedEngineStatus::Ready) {
@@ -996,6 +1012,7 @@ void ClassicSettingsDialog::OnCommand(WPARAM wParam, LPARAM lParam) {
 
                     config_.SetSpellCheckLevel(newLevel);
 
+#if defined(VKEY_USE_RUST_ENGINE)
                     if (enteringAdvanced ||
                         (oldLevel == SpellCheckLevel::Advanced && newLevel != SpellCheckLevel::Advanced)) {
                         int result = MessageBoxW(hwnd_,
@@ -1027,6 +1044,7 @@ void ClassicSettingsDialog::OnCommand(WPARAM wParam, LPARAM lParam) {
                             return;
                         }
                     }
+#endif
                 }
                 SaveSettings();
                 UpdateSpellCheckChildren();
@@ -1318,7 +1336,10 @@ void ClassicSettingsDialog::UpdateCustomKeyMapButtonVisibility() {
 
 void ClassicSettingsDialog::OnSystemToggle(const wchar_t* id, bool value) {
     if (wcscmp(id, L"run-startup") == 0) {
-        RegisterRunOnStartup(value, systemConfig_.runAsAdmin);
+        if (!RegisterRunOnStartup(value, systemConfig_.runAsAdmin)) {
+            CheckDlgButton(hwnd_, IDC_CHECK_RUN_STARTUP, BST_CHECKED);
+            SaveSettings();  // the click may have been saved while the UAC prompt was open
+        }
     }
     else if (wcscmp(id, L"run-admin") == 0) {
         // Clean up startup mechanisms from the current user's context 
@@ -1541,16 +1562,8 @@ void ClassicSettingsDialog::RefreshLabels() {
 
     // Tooltips
     if (tooltip_) {
-        for (size_t i = 0; i < kSettingsCount; ++i) {
-            const auto& meta = kSettings[i];
-            if (meta.win32Id == 0) continue;
-
-            const wchar_t* tip = en ? meta.tooltipEn : meta.tooltip;
-            if (!tip) continue;
-
-            HWND ctrl = GetDlgItem(hwnd_, meta.win32Id);
-            if (!ctrl) continue;
-
+        const auto update = [this](HWND ctrl, const wchar_t* tip) {
+            if (!ctrl || !tip) return;
             TTTOOLINFOW ti{};
             ti.cbSize   = sizeof(ti);
             ti.uFlags   = TTF_IDISHWND;
@@ -1558,7 +1571,12 @@ void ClassicSettingsDialog::RefreshLabels() {
             ti.uId      = reinterpret_cast<UINT_PTR>(ctrl);
             ti.lpszText = const_cast<wchar_t*>(tip);
             SendMessageW(tooltip_, TTM_UPDATETIPTEXTW, 0, reinterpret_cast<LPARAM>(&ti));
+        };
+        for (const auto& meta : kSettings) {
+            if (meta.win32Id == 0) continue;
+            update(GetDlgItem(hwnd_, meta.win32Id), en ? meta.tooltipEn : meta.tooltip);
         }
+        update(comboSpellCheckLevel_, SpellCheckLevelTooltip(en));
     }
 
     InvalidateRect(hwnd_, nullptr, TRUE);
@@ -1580,22 +1598,21 @@ void ClassicSettingsDialog::SetupTooltips() {
     SendMessageW(tooltip_, TTM_SETMAXTIPWIDTH, 0, Dpi(300));
     SendMessageW(tooltip_, TTM_SETDELAYTIME, TTDT_INITIAL, 400);
 
-    for (size_t i = 0; i < kSettingsCount; ++i) {
-        const auto& meta = kSettings[i];
-        if (!meta.tooltip || meta.win32Id == 0) continue;
-
-        HWND ctrl = GetDlgItem(hwnd_, meta.win32Id);
-        if (!ctrl) continue;
-
+    const auto add = [this](HWND ctrl, const wchar_t* tip) {
+        if (!ctrl || !tip) return;
         TTTOOLINFOW ti{};
         ti.cbSize   = sizeof(ti);
         ti.uFlags   = TTF_IDISHWND | TTF_SUBCLASS;
         ti.hwnd     = hwnd_;
         ti.uId      = reinterpret_cast<UINT_PTR>(ctrl);
-        ti.lpszText = const_cast<wchar_t*>(meta.tooltip);
-
+        ti.lpszText = const_cast<wchar_t*>(tip);
         SendMessageW(tooltip_, TTM_ADDTOOLW, 0, reinterpret_cast<LPARAM>(&ti));
+    };
+    for (const auto& meta : kSettings) {
+        if (meta.win32Id == 0) continue;
+        add(GetDlgItem(hwnd_, meta.win32Id), meta.tooltip);
     }
+    add(comboSpellCheckLevel_, SpellCheckLevelTooltip(false));
 
     ThemeTooltip();
 }

@@ -304,6 +304,8 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR lpCmdLine, int) {
         return 0;
     }
 
+    ConfigManager::CopyConfigFromLockedFolder();
+
     // Self-elevate if "Run as Admin" is enabled but we're not elevated.
     // Must be before mutex — the elevated instance will acquire the mutex instead.
     {
@@ -552,6 +554,8 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR lpCmdLine, int) {
     g_trayIcon.SetHookReloadCallback([]() {
         g_mainThreadWorker.Signal();
     });
+    // Windows ends the process right after this message; the exit path below never runs.
+    g_trayIcon.SetSessionEndCallback([]() { g_hookEngine.SaveRefusedWords(); });
     g_trayIcon.SetLexiconCommittedCallback([]() {
         if (!PublishCurrentLexiconToWire(g_wireManager)) return false;
         const auto committedConfig = ConfigManager::LoadFromFile(ConfigManager::GetConfigPath());
@@ -646,6 +650,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR lpCmdLine, int) {
         // after SyncConfigFromSharedState would leave the change unseen until
         // some later worker wake (seconds, once the idle backoff kicks in).
         g_hookEngine.DrainGameModeToggleOnWorker();
+        g_hookEngine.DrainRefusedWordsOnWorker();
         g_hookEngine.SyncConfigFromSharedState();
         g_hookEngine.DrainClassifyOnWorker();
         PublishCurrentLexiconToWire(g_wireManager);
@@ -662,6 +667,11 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR lpCmdLine, int) {
     // Drives CJK layout poll + foreground-PID fallback off the worker thread.
     g_mainThreadWorker.SetTickHandler([]() {
         g_hookEngine.OnTickPoll();
+        // TSF hosts read the wire when they see the new generation: publish first.
+        if (g_hookEngine.SaveRefusedWordsAfterPause()) {
+            PublishCurrentLexiconToWire(g_wireManager);
+            SignalConfigChange();
+        }
     });
     // Adaptive-tick retune callback — invoked by HookEngine when the desired
     // cadence changes (active -> idle-short -> idle-long -> active). Updates
@@ -758,6 +768,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR lpCmdLine, int) {
     // SyncConfigFromSharedState before HookEngine teardown begins.
     g_mainThreadWorker.Stop();
     g_hookEngine.Stop();
+    if (g_hookEngine.SaveRefusedWords()) PublishCurrentLexiconToWire(g_wireManager);
     // The hook thread is joined before destroying either hotkey callback
     // target. No deferred slot can race tray/QuickConvert teardown.
     g_quickConvert.reset();
@@ -818,11 +829,11 @@ static void ApplyConfigChange(const TypingConfig& config) {
 /// engine into hosts that are already running (VKey itself picks it up live).
 static void ApplySpellCheckLevel(SpellCheckLevel newLevel) {
     auto config = ConfigManager::LoadOrDefault();
+#if defined(VKEY_USE_RUST_ENGINE)
     SpellCheckLevel oldLevel = config.GetSpellCheckLevel();
     const bool enteringAdvanced =
         newLevel == SpellCheckLevel::Advanced && oldLevel != SpellCheckLevel::Advanced;
 
-#if defined(VKEY_USE_RUST_ENGINE)
     if (enteringAdvanced) {
         const HWND parent = g_trayIcon.GetMessageWindow();
         const AdvancedEngineStatus status = AdvancedEngineInstaller::EnsureInstalledWithUi(parent);
@@ -837,7 +848,7 @@ static void ApplySpellCheckLevel(SpellCheckLevel newLevel) {
             return;
         }
     }
-#endif
+
     if (enteringAdvanced ||
         (oldLevel == SpellCheckLevel::Advanced && newLevel != SpellCheckLevel::Advanced)) {
         int result = MessageBoxW(g_trayIcon.GetMessageWindow(),
@@ -861,6 +872,7 @@ static void ApplySpellCheckLevel(SpellCheckLevel newLevel) {
             return;
         }
     }
+#endif
 
     config.SetSpellCheckLevel(newLevel);
     ApplyConfigChange(config);

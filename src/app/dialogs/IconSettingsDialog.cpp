@@ -13,7 +13,7 @@
 #include "core/config/ConfigManager.h"
 #include "core/UIConfig.h"
 #include "core/ipc/SharedConstants.h"
-#include "sciter/ScaleHelper.h"
+#include "system/ScaleHelper.h"
 #include "sciter/SciterHelper.h"
 #include "system/DarkModeHelper.h"
 #include "sciter-x-dom.hpp"
@@ -26,6 +26,7 @@ namespace {
 
 constexpr int kBaseHeight = 490;
 constexpr int kCustomColorsHeight = 564;
+constexpr int kEnglishExtraHeight = 30;  // two explanations take a second line there
 
 constexpr size_t kCustomColorSlots = 16;
 
@@ -43,11 +44,12 @@ void RememberColor(COLORREF* slots, COLORREF color) noexcept {
 SubDialogConfig MakeIconSettingsConfig(HWND parent) {
     const SystemConfig config = ConfigManager::LoadSystemConfigOrDefault();
     const bool custom = config.iconStyle == static_cast<uint8_t>(IconStyle::Custom);
+    const int extra = GetLanguage() == Language::English ? kEnglishExtraHeight : 0;
     return {
         L"this://app/iconsettings/iconsettings.html",
         S(StringId::ICON_SETTINGS_WINDOW_TITLE),
-        430, custom ? kCustomColorsHeight : kBaseHeight,
-        parent, false, 36, 40, true
+        430, (custom ? kCustomColorsHeight : kBaseHeight) + extra,
+        parent
     };
 }
 

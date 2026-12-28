@@ -8,7 +8,7 @@
 #include "helpers/AppHelpers.h"
 #include "helpers/ConvertFile.h"
 #include "core/Strings.h"
-#include "sciter/ScaleHelper.h"
+#include "system/ScaleHelper.h"
 #include "sciter-x-dom.hpp"
 #include <windows.h>
 #include <algorithm>
@@ -26,7 +26,7 @@ ConvertToolDialog::ConvertToolDialog(HWND parent)
         L"this://app/convert-tool/convert-tool.html",
         L"VKey - Convert Tool",
         kBaseWidth, kBaseHeight, parent,
-        ConfigManager::LoadConvertConfigOrDefault().pinned, 36, 70, true
+        ConfigManager::LoadConvertConfigOrDefault().pinned
     }) {
     // Load saved config (UI will be populated in DOCUMENT_COMPLETE)
     config_ = ConfigManager::LoadConvertConfigOrDefault();

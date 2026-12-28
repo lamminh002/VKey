@@ -5,7 +5,7 @@ var dropdownController = null;
 var isFullyLoaded = false;
 
 document.ready = function () {
-    initSubDialog(".app-list");
+    initSubDialog();
     initTsfAppsDialog();
     requestAnimationFrame(function() {
         requestAnimationFrame(function() {
@@ -27,7 +27,6 @@ function initTsfAppsDialog() {
     var btnAddManual = document.getElementById("btn-add-manual");
     var btnAddCurrent = document.getElementById("btn-add-current");
     var btnClose = document.getElementById("btn-close");
-    var btnRefresh = document.getElementById("btn-refresh");
 
     if (btnAddManual) {
         btnAddManual.addEventListener("click", function () {
@@ -44,14 +43,6 @@ function initTsfAppsDialog() {
     if (btnClose) {
         btnClose.addEventListener("click", function () {
             triggerAction("close");
-        });
-    }
-
-    // Refresh button: Force reload running apps
-    if (btnRefresh) {
-        btnRefresh.addEventListener("click", function () {
-            dropdownController.resetCache();
-            triggerAction("get-running-apps");
         });
     }
 
@@ -145,20 +136,6 @@ function clearInput() {
     }
 }
 
-function selectAppItem(element, name) {
-    // Remove selected class from all items
-    var items = document.querySelectorAll(".app-item");
-    for (var i = 0; i < items.length; i++) {
-        items[i].classList.remove("selected");
-    }
-
-    // Add selected class to clicked item
-    element.classList.add("selected");
-
-    // Fill input field
-    document.getElementById("app-name").value = name;
-}
-
 function triggerAction(action) {
     var actionInput = document.getElementById("val-action");
     if (actionInput) {
@@ -212,7 +189,7 @@ function removeAppFromList(name) {
     }
 
     if (isFullyLoaded && typeof showToastI18n === "function") {
-        showToastI18n("Đã xóa ứng dụng: " + name, "Removed application: " + name);
+        showToastI18n("Đã xoá ứng dụng: " + name, "Removed application: " + name);
     }
 }
 
@@ -225,14 +202,7 @@ function clearAppList() {
 }
 
 // Called by C++ after updating list to force Sciter to refresh visuals
-function forceRefresh() {
+function scrollToEnd() {
     var list = document.getElementById("app-list");
-    if (list) {
-        var origDisplay = list.style.display || "";
-        list.style.display = "none";
-        void list.offsetHeight;
-        list.style.display = origDisplay || "block";
-
-        list.scrollTop = list.scrollHeight;
-    }
+    if (list) list.scrollTop = list.scrollHeight;
 }

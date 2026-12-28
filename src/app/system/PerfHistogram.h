@@ -83,7 +83,7 @@ public:
     // ── Flush ──────────────────────────────────────────────────────────────
     /// Configure the output file path. Empty path disables flushing.
     /// Caller-provided (HookEngine::Start composes
-    /// `%APPDATA%/VKey/perf-histogram-<pid>-<startTs>.log`).
+    /// `perf-histogram-<pid>-<startTs>.log` next to config.toml).
     static void SetLogPath(const std::wstring& path) noexcept;
 
     /// Append a full snapshot (all stages × all buckets) to the configured
@@ -95,8 +95,8 @@ public:
     /// Caller-driven cadence — e.g. HookEngine::OnTickPoll polls this.
     static void MaybeFlush() noexcept;
 
-    /// Final flush + counter reset. Idempotent (safe to call multiple times).
-    /// Wired into HookEngine::Stop().
+    /// Final flush iff anything was counted + counter reset. Idempotent (safe
+    /// to call multiple times). Wired into HookEngine::Stop().
     static void Stop() noexcept;
 };
 

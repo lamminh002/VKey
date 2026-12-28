@@ -17,9 +17,11 @@
 #include <sstream>
 #include <stdexcept>
 #include <unordered_map>
+#include <unordered_set>
 #include <filesystem>
 
 #ifdef _WIN32
+#include "core/WinFileSystem.h"
 #include "core/WinStrings.h"
 #include <ShlObj.h>
 #include <io.h>
@@ -42,6 +44,18 @@ std::filesystem::path ConfigFilePath(const std::string& utf8Path) {
     return std::filesystem::path(utf8Path);
 #endif
 }
+
+#ifdef _WIN32
+bool InProgramFiles(const std::wstring& directory) {
+    for (const int folder : {CSIDL_PROGRAM_FILES, CSIDL_PROGRAM_FILESX86}) {
+        wchar_t root[MAX_PATH] = {0};
+        if (FAILED(SHGetFolderPathW(nullptr, folder, nullptr, 0, root))) continue;
+        const std::wstring parent = std::wstring(root) + L"\\";
+        if (_wcsnicmp((directory + L"\\").c_str(), parent.c_str(), parent.size()) == 0) return true;
+    }
+    return false;
+}
+#endif
 
 /// Reads the bytes ourselves instead of toml::parse_file, which reports an
 /// unopenable file as parse_error too. Here parse_error means "read fine, not
@@ -345,6 +359,7 @@ std::optional<TypingConfig> ConfigManager::LoadFromFile(const std::wstring& path
         if (auto features = table["features"].as_table()) {
             config.spellCheckEnabled = (*features)["spell_check"].value_or(true);
             config.spellSuggestEnabled = (*features)["spell_suggest"].value_or(false);
+            config.learnRefusedWords = (*features)["learn_refused_words"].value_or(true);
             config.beepOnSwitch = (*features)["beep_on_switch"].value_or(false);
             config.smartSwitch = (*features)["smart_switch"].value_or(false);
             config.excludeApps = (*features)["exclude_apps"].value_or(false);
@@ -444,6 +459,7 @@ bool ConfigManager::SaveToFile(const std::wstring& path, const TypingConfig& con
         toml::table features;
         features.insert_or_assign("spell_check", config.spellCheckEnabled);
         features.insert_or_assign("spell_suggest", config.spellSuggestEnabled);
+        features.insert_or_assign("learn_refused_words", config.learnRefusedWords);
         features.insert_or_assign("beep_on_switch", config.beepOnSwitch);
         features.insert_or_assign("smart_switch", config.smartSwitch);
         features.insert_or_assign("exclude_apps", config.excludeApps);
@@ -502,9 +518,24 @@ std::wstring ConfigManager::GetConfigPath(void* moduleHint) {
         return exeDir + L"\\config.toml";
     }
     
-    // Fallback: %APPDATA%/VKey/
+    // Fallback: %APPDATA%/VKey/, which has to exist: saving creates no folders.
     std::wstring appDataDir = GetAppDataDirectory();
+#ifdef _WIN32
+    CreateDirectoryW(appDataDir.c_str(), nullptr);
+#endif
     return appDataDir + L"\\config.toml";
+}
+
+void ConfigManager::CopyConfigFromLockedFolder(void* moduleHint) {
+#ifdef _WIN32
+    const std::filesystem::path besideExe(GetExeDirectory(moduleHint) + L"\\config.toml");
+    const std::filesystem::path active(GetConfigPath(moduleHint));
+    if (active == besideExe || !CopyFileW(besideExe.c_str(), active.c_str(), TRUE)) return;
+    (void)CopyFileW((besideExe.parent_path() / L"user_dictionary.txt").c_str(),
+                    (active.parent_path() / L"user_dictionary.txt").c_str(), TRUE);
+#else
+    (void)moduleHint;
+#endif
 }
 
 TypingConfig ConfigManager::LoadOrDefault() {
@@ -537,12 +568,7 @@ std::wstring ConfigManager::GetAppDataDirectory() {
 #ifdef _WIN32
     wchar_t path[MAX_PATH] = {0};
     if (SUCCEEDED(SHGetFolderPathW(nullptr, CSIDL_APPDATA, nullptr, 0, path))) {
-        std::wstring appData(path);
-        std::wstring vkeyDir = appData + L"\\VKey";
-
-        // Create directory if it doesn't exist
-        CreateDirectoryW(vkeyDir.c_str(), nullptr);
-        return vkeyDir;
+        return std::wstring(path) + L"\\VKey";
     }
 #endif
     return L".";
@@ -550,6 +576,24 @@ std::wstring ConfigManager::GetAppDataDirectory() {
 
 bool ConfigManager::DirectoryWritable(const std::wstring& path) {
 #ifdef _WIN32
+    // The check creates and deletes a file, and runs on every window switch: a
+    // folder found writable is not checked again. A failure is not remembered,
+    // a scanner may have held the folder for a moment. Never destroyed, for the
+    // same reason as TomlCache().
+    struct Checked {
+        std::mutex mutex;
+        std::unordered_set<std::wstring> writable;
+    };
+    static Checked& checked = *new Checked();
+    {
+        std::lock_guard lock(checked.mutex);
+        if (checked.writable.contains(path)) return true;
+    }
+    // A VKey run as administrator could write to Program Files. The config it
+    // made there was unknown to a normal VKey and to the apps it types into.
+    // Only there: elsewhere, after elevating with another account's password,
+    // the check would be about that account and not about the signed-in user.
+    if (OnlyAdminMayAddFiles(path) && InProgramFiles(path)) return false;
     // The name is unique per caller. With a shared one, two processes probing at
     // once made the loser look read-only and use the config in %APPDATA% instead.
     std::wstring testFile = path + L"\\__vkey_test_write__" +
@@ -566,6 +610,8 @@ bool ConfigManager::DirectoryWritable(const std::wstring& path) {
     );
     if (hFile != INVALID_HANDLE_VALUE) {
         CloseHandle(hFile);
+        std::lock_guard lock(checked.mutex);
+        checked.writable.insert(path);
         return true;
     }
 #endif
@@ -1560,8 +1606,7 @@ std::string ConfigManager::FormatConfigTomlForLexicon(
 
 uint64_t ConfigManager::LoadWireGeneration(const std::wstring& path) {
     try {
-        std::string utf8Path = WideToUtf8(path);
-        auto tbl = LoadExistingToml(utf8Path);
+        auto tbl = ParseTomlCached(WideToUtf8(path));
         if (auto* internalTbl = tbl["internal"].as_table()) {
             if (auto* genVal = (*internalTbl)["wire_generation"].as_integer()) {
                 if (genVal->get() > 0) {

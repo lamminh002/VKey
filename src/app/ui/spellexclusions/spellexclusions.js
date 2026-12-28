@@ -7,7 +7,7 @@ var spellExclusions = [];
 var spellSuggestEnabled = true;
 
 document.ready = function () {
-    initSubDialog(".app-list");
+    initSubDialog();
     initLexiconDialog();
 };
 
@@ -51,6 +51,14 @@ function initLexiconDialog() {
         });
     }
 
+    var chkLearnRefused = document.getElementById("cfg-learn-refused");
+    if (chkLearnRefused) {
+        chkLearnRefused.addEventListener("change", function () {
+            document.getElementById("val-learn-refused").value = chkLearnRefused.checked ? "1" : "0";
+            triggerAction("toggle_learn");
+        });
+    }
+
     if (btnAdd) {
         btnAdd.addEventListener("click", function () {
             onAdd();
@@ -89,29 +97,18 @@ function initLexiconDialog() {
     // Input key handling
     if (entryInput) {
         entryInput.addEventListener("keydown", function (evt) {
-            if (evt.keyCode === 13) { // Enter
+            if (evt.code === "Enter" || evt.code === "NumpadEnter") {
                 if (selectedIndex >= 0) {
                     onEdit();
                 } else {
                     onAdd();
                 }
                 evt.preventDefault();
-            } else if (evt.keyCode === 27) { // Esc
-                triggerAction("close");
-                evt.preventDefault();
             } else {
                 clearFieldError();
             }
         });
     }
-
-    // Global Esc dismiss immediately without saving
-    document.addEventListener("keydown", function (evt) {
-        if (evt.keyCode === 27) {
-            triggerAction("close");
-            evt.preventDefault();
-        }
-    });
 
     // Event delegation for clicking list items
     var listEl = document.getElementById("entry-list");
@@ -155,10 +152,13 @@ function switchTab(tabIndex) {
     } else {
         if (tabUser) tabUser.classList.remove("active");
         if (tabExcl) tabExcl.classList.add("active");
-        if (infoEl) infoEl.textContent = localized("se.info", "Bỏ qua kiểm tra chính tả khi đang gõ phím (vd: hđ, đcđt). So khớp tiền tố từ đầu (tối đa 8 từ).");
+        if (infoEl) infoEl.textContent = localized("se.info", "Bỏ qua kiểm tra chính tả khi đang gõ phím (vd: đcđt, đkkd). So khớp tiền tố từ đầu (tối đa 8 từ).");
         if (titleEl) titleEl.textContent = localized("se.exclusion_list", "Danh sách ngoại lệ viết tắt");
-        if (inputEl) inputEl.setAttribute("placeholder", localized("se.word_ph", "vd: hđ"));
+        if (inputEl) inputEl.setAttribute("placeholder", localized("se.word_ph", "vd: đcđt"));
     }
+
+    var advancedCard = document.getElementById("advanced-card");
+    if (advancedCard) advancedCard.style.display = (tabIndex === 0) ? "block" : "none";
 
     document.getElementById("val-target-list").value = String(activeTab);
     updateDimmedState();
@@ -169,6 +169,14 @@ function updateDimmedState() {
     var editorCard = document.getElementById("editor-card");
     var listCard = document.getElementById("list-card-container");
     var isDimmed = (activeTab === 0 && !spellSuggestEnabled);
+    var learnRow = document.getElementById("learn-refused-row");
+
+    if (learnRow) {
+        if (spellSuggestEnabled) learnRow.classList.remove("dimmed-user-dict");
+        else learnRow.classList.add("dimmed-user-dict");
+        // The class only looks disabled: Sciter ignores pointer-events.
+        document.getElementById("cfg-learn-refused").state.disabled = !spellSuggestEnabled;
+    }
 
     if (editorCard) {
         if (isDimmed) editorCard.classList.add("dimmed-user-dict");
@@ -300,10 +308,13 @@ function triggerAction(action) {
 
 // ─── Exposed functions called by C++ ────────────────────────────────────────
 
-function setInitialData(spellSuggest, userWordsArr, exclArr) {
+function setInitialData(spellSuggest, userWordsArr, exclArr, learnRefused) {
     spellSuggestEnabled = Boolean(spellSuggest);
     var chk = document.getElementById("cfg-spell-suggest");
     if (chk) chk.checked = spellSuggestEnabled;
+    var chkLearn = document.getElementById("cfg-learn-refused");
+    if (chkLearn) chkLearn.checked = Boolean(learnRefused);
+    document.getElementById("val-learn-refused").value = learnRefused ? "1" : "0";
 
     userDictWords = Array.isArray(userWordsArr) ? userWordsArr : [];
     spellExclusions = Array.isArray(exclArr) ? exclArr : [];

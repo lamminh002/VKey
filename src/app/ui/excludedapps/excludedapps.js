@@ -5,7 +5,7 @@ var dropdownController = null;
 var isFullyLoaded = false;
 
 document.ready = function () {
-    initSubDialog(".app-list");
+    initSubDialog();
     initExcludedAppsDialog();
     requestAnimationFrame(function() {
         requestAnimationFrame(function() {
@@ -45,7 +45,6 @@ function initExcludedAppsDialog() {
     var btnAddCurrent = document.getElementById("btn-add-current");
     var btnDelete = document.getElementById("btn-delete");
     var btnClose = document.getElementById("btn-close");
-    var btnRefresh = document.getElementById("btn-refresh");
 
     if (btnAddManual) {
         btnAddManual.addEventListener("click", function () {
@@ -62,14 +61,6 @@ function initExcludedAppsDialog() {
     if (btnClose) {
         btnClose.addEventListener("click", function () {
             triggerAction("close");
-        });
-    }
-
-    // Refresh button: Force reload running apps
-    if (btnRefresh) {
-        btnRefresh.addEventListener("click", function () {
-            dropdownController.resetCache();
-            triggerAction("get-running-apps");
         });
     }
 
@@ -182,20 +173,6 @@ function clearInput() {
     }
 }
 
-function selectAppItem(element, name) {
-    // Remove selected class from all items
-    var items = document.querySelectorAll(".app-item");
-    for (var i = 0; i < items.length; i++) {
-        items[i].classList.remove("selected");
-    }
-
-    // Add selected class to clicked item
-    element.classList.add("selected");
-
-    // Fill input field
-    document.getElementById("app-name").value = name;
-}
-
 function triggerAction(action) {
     var actionInput = document.getElementById("val-action");
     if (actionInput) {
@@ -268,7 +245,7 @@ function setAppItemMode(name, mode) {
 
     if (isFullyLoaded && typeof showToastI18n === "function") {
         var lockMode = (mode === 1 || mode === "1") ? "V" : "E";
-        showToastI18n("Đã khóa " + name + " ở chế độ: " + lockMode, name + " locked to: " + lockMode);
+        showToastI18n("Đã khoá " + name + " ở chế độ: " + lockMode, name + " locked to: " + lockMode);
     }
 }
 
@@ -286,7 +263,7 @@ function removeAppFromList(name) {
     }
 
     if (isFullyLoaded && typeof showToastI18n === "function") {
-        showToastI18n("Đã xóa ứng dụng: " + name, "Removed application: " + name);
+        showToastI18n("Đã xoá ứng dụng: " + name, "Removed application: " + name);
     }
 }
 
@@ -299,18 +276,7 @@ function clearAppList() {
 }
 
 // Called by C++ after updating list to force Sciter to refresh visuals
-function forceRefresh() {
+function scrollToEnd() {
     var list = document.getElementById("app-list");
-    if (list) {
-        // Save original display, hide, force reflow, restore
-        var origDisplay = list.style.display || "";
-        list.style.display = "none";
-        void list.offsetHeight;  // Force reflow - void to ensure execution
-        list.style.display = origDisplay || "block";
-
-        // Also scroll to bottom to show new items
-        list.scrollTop = list.scrollHeight;
-    }
+    if (list) list.scrollTop = list.scrollHeight;
 }
-
-// setBackgroundOpacity is provided by shared/utils.js

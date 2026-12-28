@@ -93,6 +93,7 @@ struct TypingConfig {
     CodeTable codeTable = CodeTable::Unicode;
     bool spellCheckEnabled = true;
     bool spellSuggestEnabled = false;  // Advanced: lexicon auto-correct on commit
+    bool learnRefusedWords = true;     // Advanced: a corrected word typed again joins the user dictionary
     bool beepOnSwitch = false;
     bool smartSwitch = false;
     bool excludeApps = false;  // Exclude apps feature toggle
@@ -118,7 +119,7 @@ struct TypingConfig {
     bool autoCapsMacro = false;        // Auto-capitalize expansion to match typed case
     bool macroUndoOnBackspace = false; // Restore macro shortcut when Backspace is pressed right after expansion
     bool macroTitleCase = false;       // Abc: uppercase each word instead of only the first letter
-    bool allowEnglishBypass = false;   // Cho phép gõ dấu tự do / Bypass English blocking (e.g. yes -> ýe)
+    bool allowEnglishBypass = false;   // Cho phép gõ dấu tự do / Bypass English blocking (e.g. yes -> yé)
     // Hook only; UI label "Không chèn ký tự mồi". The name is historical: it
     // used to gate "Backspace keeps typed chars on a suggestion". Hook now does
     // that always (#280) and TSF no longer reads this flag. What is left is

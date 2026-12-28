@@ -14,7 +14,7 @@ namespace NextKey {
 class SpellExclusionsDialog : public SciterSubDialog {
 public:
     static constexpr int kBaseWidth  = 420;
-    static constexpr int kBaseHeight = 480;
+    static constexpr int kBaseHeight = 510;
 
     explicit SpellExclusionsDialog(HWND parent);
 
@@ -25,6 +25,7 @@ protected:
 
 private:
     bool loadData();
+    void showWordsLearntMeanwhile();
     void populateUI();
     void populateList(int listIndex);
 
@@ -33,14 +34,16 @@ private:
     void deleteEntry(int targetList, int index);
     void importEntries(int targetList);
     void exportEntries(int targetList);
-    void reloadData();
-    bool saveAndApply(bool showToast = false);
+    bool saveAndApply();
 
     bool spellSuggestEnabled_ = true;
+    bool learnRefusedWords_ = true;
     std::vector<std::wstring> userDictWords_;
+    /// The words as this window last read or saved them. VKey itself adds words
+    /// while the window is open; anything on disk beyond this list is theirs.
+    std::vector<std::wstring> savedDictWords_;
     std::vector<std::wstring> spellExclusions_;
     bool dataLoaded_ = false;
-    bool modified_ = false;
 };
 
 }  // namespace NextKey

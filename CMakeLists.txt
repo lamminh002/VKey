@@ -628,6 +628,7 @@ add_executable(VKeyApp WIN32
     src/app/system/HookEngine.h
     src/app/system/HookEngine.cpp
     src/app/system/HookEngineCommitUndo.cpp
+    src/app/system/HookEngineRefusedWords.cpp
     src/app/system/HookEngineFocus.cpp
     src/app/system/HookLifecycle.h
     src/app/system/HookLifecycle.cpp
@@ -690,10 +691,10 @@ add_executable(VKeyApp WIN32
     src/app/sciter/SciterArchive.cpp
     src/app/sciter/SciterHelper.h
     src/app/sciter/SciterHelper.cpp
-    src/app/sciter/ScaleHelper.h
-    # system/ (dark mode utils, shared with LITE_MODE)
+    # system/ (dark mode and DPI utils, shared with LITE_MODE)
     src/app/system/DarkModeHelper.h
     src/app/system/DarkModeHelper.cpp
+    src/app/system/ScaleHelper.h
     # other
     src/core/Version.h
     extern/sciter/include/sciter-main.cpp
@@ -755,6 +756,7 @@ if(VKEY_LITE_MODE AND WIN32)
         src/app/system/HookEngine.h
         src/app/system/HookEngine.cpp
         src/app/system/HookEngineCommitUndo.cpp
+        src/app/system/HookEngineRefusedWords.cpp
         src/app/system/HookEngineFocus.cpp
         src/app/system/HookLifecycle.h
         src/app/system/HookLifecycle.cpp
@@ -813,6 +815,8 @@ if(VKEY_LITE_MODE AND WIN32)
         # DarkModeHelper (pure Win32 dark mode utils, needed by TrayIcon/ToastPopup)
         src/app/system/DarkModeHelper.h
         src/app/system/DarkModeHelper.cpp
+        # ScaleHelper (pure Win32 DPI utils, needed by FloatingIcon/ToastPopup)
+        src/app/system/ScaleHelper.h
         # classic/ (new)
         src/app/classic/ClassicDialogUtils.h
         src/app/classic/ClassicTheme.h
@@ -1030,6 +1034,16 @@ if(VKEY_NODE_EXECUTABLE)
         COMMAND "${VKEY_NODE_EXECUTABLE}"
                 "${CMAKE_CURRENT_SOURCE_DIR}/tests/ui/ToastTest.js"
     )
+    add_test(
+        NAME EnterKeyJsTest
+        COMMAND "${VKEY_NODE_EXECUTABLE}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/ui/EnterKeyTest.js"
+    )
+    add_test(
+        NAME RunningAppsListJsTest
+        COMMAND "${VKEY_NODE_EXECUTABLE}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/ui/RunningAppsListTest.js"
+    )
 endif()
 
 # Tests are excluded from ALL - build explicitly with --target VKeyTests
@@ -1045,6 +1059,7 @@ set(NEXTKEY_TEST_SOURCES
     tests/TelexDictionaryTest.cpp
     tests/EngineFactoryTest.cpp
     tests/EngineSignatureTest.cpp
+    tests/StringsTest.cpp
     tests/TrayStatusTextTest.cpp
     tests/SharedStateTest.cpp
     tests/HookContextAnchorTest.cpp
@@ -1072,6 +1087,7 @@ set(NEXTKEY_TEST_SOURCES
     tests/TypingConfigRCUTests.cpp
     tests/SpellExclusionCanonicalizerTest.cpp
     tests/LexiconTransactionTest.cpp
+    tests/RefusedWordWatcherTest.cpp
     tests/LexiconValidationTest.cpp
     tests/LexiconWireFormatTest.cpp
     tests/LexiconWireManagerTest.cpp
@@ -1159,6 +1175,10 @@ if(WIN32)
         tests/SmartSwitchPersistenceTest.cpp
         tests/HeartbeatPublisherTest.cpp
         tests/core/config/ConfigSnapshotBuilderTest.cpp
+        tests/OverlayScaleTest.cpp
+        src/app/system/DarkModeHelper.cpp
+        src/app/system/FloatingIcon.cpp
+        src/app/system/ToastPopup.cpp
         # IOutputInjector unit tests + OutputDispatcher retry integration.
         # VKeyTests links VKeyCore (which excludes app/output and app/system),
         # so the required implementations are pulled into the test binary.

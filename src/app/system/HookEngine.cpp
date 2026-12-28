@@ -46,6 +46,7 @@
 #include <cassert>
 #include <cstdio>
 #include <exception>
+#include <filesystem>
 #include <limits>
 #include <tlhelp32.h>
 #include <vector>
@@ -404,19 +405,14 @@ bool HookEngine::Start(HINSTANCE hInstance, const TypingConfig& config,
     // and SetTickInterval(200ms); Start does not own the cadence anymore.
 
     // Phase 1 perf histogram (docs/plans/2026-05-19-architecture-review-design.md).
-    // Path: %APPDATA%\VKey\perf-histogram-<pid>-<startTs>.log. The Enabled() gate
-    // is sourced from SharedState.diagFlags inside QuickSyncFromSharedState; we
-    // seed it here from the TOML toggle so the very first keystroke is captured.
+    // Path: perf-histogram-<pid>-<startTs>.log next to config.toml. The Enabled()
+    // gate is sourced from SharedState.diagFlags inside QuickSyncFromSharedState;
+    // we seed it here from the TOML toggle so the very first keystroke is captured.
     {
-        wchar_t pathBuf[MAX_PATH];
-        const DWORD startTs = GetTickCount();
-        const DWORD pid = GetCurrentProcessId();
-        const std::wstring base = ConfigManager::GetAppDataDirectory();
-        const int n = swprintf_s(pathBuf, MAX_PATH,
-            L"%ls\\perf-histogram-%lu-%lu.log", base.c_str(), pid, startTs);
-        if (n > 0) {
-            Perf::Histogram::SetLogPath(pathBuf);
-        }
+        std::filesystem::path logPath(ConfigManager::GetConfigPath());
+        logPath.replace_filename(L"perf-histogram-" + std::to_wstring(GetCurrentProcessId()) +
+                                 L"-" + std::to_wstring(GetTickCount()) + L".log");
+        Perf::Histogram::SetLogPath(logPath.wstring());
         Perf::Histogram::SetEnabled(config.perfHistogramEnabled);
     }
 
@@ -788,6 +784,16 @@ void HookEngine::ReloadFromToml() {
     if (config.spellSuggestEnabled) {
         auto loaded = RustInputEngine::LoadUserDictionary(ConfigManager::GetConfigPath());
         if (loaded.Succeeded()) {
+            bool unsaved = false;
+            {
+                std::lock_guard<std::mutex> lock(unsavedWordsMutex_);
+                unsaved = !unsavedWords_.empty();
+            }
+            if (unsaved) {
+                if (auto withUnsaved = BuildDictionaryWithUnsavedWords()) {
+                    loaded.snapshot = std::move(withUnsaved);
+                }
+            }
             pendingUserDictionary_.store(std::move(loaded.snapshot),
                                          std::memory_order_release);
             HOOK_LOG(L"  UserDictionary: reload ready path='%s'", loaded.path.c_str());
@@ -2127,6 +2133,7 @@ HookEngine::KeyOutcome HookEngine::DispatchKeyAction(DWORD vkCode, bool cachedSh
             engine_->SetPrecedingBoundary(boundaryChar);
             if (IsCaretNavigationKey(vkCode)) {
                 engine_->ClearContext();
+                refusedWords_.Reset();
             }
         }
 
@@ -2220,6 +2227,7 @@ HookEngine::KeyOutcome HookEngine::DispatchKeyAction(DWORD vkCode, bool cachedSh
 
     if (IsCaretNavigationKey(vkCode) && engine_) {
         engine_->ClearContext();
+        refusedWords_.Reset();
     }
 
     // 10. BS with engine empty but synthetic events pending: re-inject to preserve ordering.
@@ -2688,6 +2696,8 @@ bool HookEngine::CommitComposition(CommitMode mode,
         committed = std::move(rendered);
     }
 
+    WatchCommitForRefusedWord(previousComposition_, committed, mode);
+
     bool restored = false;
     // Auto-restore: if Commit() returned different text than what's on screen,
     // replace the displayed text (e.g., "gôgle" → "google").
@@ -2775,6 +2785,7 @@ void HookEngine::ResetComposition() {
     CancelCommitUndo();
     ClearMacroUndo();
     macroUndoGuard_.Clear();
+    refusedWords_.Reset();
     // Mouse click, Ctrl/Alt shortcut (step 5), exception handler — all funnel here.
     // Each is a "sentence-context broke" event, so drop any pending sentence arm.
     autoCapState_ = AutoCapState::Idle;
