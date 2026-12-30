@@ -1488,7 +1488,7 @@ void HookEngine::EndMacroUndoKey(DWORD vkCode, std::size_t engineCountBefore,
         .chord = ctrl || alt || win,
         .autorepeat = isHeldBs_,
         .delivered = !eaten || macroUndoKeyDelivered_,
-        .composing = Macro::IsComposedByEngine(kind, eaten, engineCountBefore, engineCountAfter),
+        .composing = Macro::IsComposedByEngine(eaten, engineCountBefore, engineCountAfter),
         .composedBefore = engineCountBefore > 0,
         .revived = macroUndoKeyRevived_,
     });
@@ -1866,7 +1866,8 @@ HookEngine::KeyOutcome HookEngine::HandlePreDispatch(DWORD vkCode, bool vnMode,
     if (!IsModifierKey(CanonicalModifierVk(vkCode))
         && hotkeysSnap->Matches(Intent::ToggleGameMode, vkCode, currentMods,
                                  /*isDoubleTap=*/false, /*keyUp=*/false)) {
-        RequestGameModeToggle();
+        if (heldGameModeVk_ != vkCode) RequestGameModeToggle();
+        heldGameModeVk_ = vkCode;
         HOOK_LOG(L"  GAMEMODE-DOWN (vk=0x%02X mods=0x%02X): queued for worker",
                  vkCode, currentMods);
     }
@@ -2275,6 +2276,7 @@ bool HookEngine::ProcessKeyUp(DWORD vkCode, DWORD /*flags*/) {
     if (vkCode == VK_BACK) {
         bsPhysicallyDown_ = false;
     }
+    if (vkCode == heldGameModeVk_) heldGameModeVk_ = 0;
     // TSF app — let TSF DLL handle all input
     if (IsEffectiveTsf()) return false;
 
@@ -2518,6 +2520,11 @@ bool HookEngine::HandleAlphaKey(DWORD vkCode, bool shift, bool capsLock) {
              ch, composition.c_str(), composition.size(), engine_->Count(),
              previousComposition_.c_str(), previousComposition_.size());
 
+    return PassOrReplaceKey(vkCode, originalCh, autoCapped, composition);
+}
+
+bool HookEngine::PassOrReplaceKey(DWORD vkCode, wchar_t originalCh, bool autoCapped,
+                                  const std::wstring& composition) {
     // No-transformation passthrough: if the engine just appended the typed character
     // unchanged (no tone, no modifier, no vowel merge), let the original keystroke
     // pass through. Preserves browser hotkeys (F=fullscreen, M=mute on YouTube, etc.)
@@ -2570,7 +2577,7 @@ bool HookEngine::HandleAlphaKey(DWORD vkCode, bool shift, bool capsLock) {
         composition.size() == previousComposition_.size() + 1 &&
         composition.back() == originalCh &&
         composition.compare(0, previousComposition_.size(), previousComposition_) == 0) {
-        HOOK_LOG(L"  HandleAlphaKey: passthrough '%c' (no transformation)", originalCh);
+        HOOK_LOG(L"  passthrough '%c' (no transformation)", originalCh);
         previousComposition_ = composition;
         return false;
     }
@@ -2609,12 +2616,12 @@ bool HookEngine::HandleAlphaKey(DWORD vkCode, bool shift, bool capsLock) {
     // The remaining guards still apply on top: they are auto-detected host
     // traits, so marking e.g. a browser-based game as send-method 5 must not
     // resurrect the bait/suggest race.
-    bool isSimpleAppend = (composition.size() == previousComposition_.size() + 1 &&
-                           composition.back() == originalCh &&
-                           composition.compare(0, previousComposition_.size(), previousComposition_) == 0);
+    //
+    // A key that only adds its own character ends up here too, when earlier events
+    // are still on their way. Sent as text, the game would miss that press.
     DWORD reinjectVk = 0;
     if (dispatcher_.WantsGameReinject() &&
-        !isSimpleAppend && !autoCapped && currentCodeTable_.load(std::memory_order_acquire) == CodeTable::Unicode &&
+        !autoCapped && currentCodeTable_.load(std::memory_order_acquire) == CodeTable::Unicode &&
         !baitChar && !skipEmpty && !editMsgPath) {
         reinjectVk = vkCode;
         previousComposition_ += originalCh;
@@ -2631,8 +2638,7 @@ bool HookEngine::HandleVniDigitKey(DWORD vkCode) {
     { PERF_SCOPE(::NextKey::Perf::Stage::EnginePush);
       engine_->PushChar(ch); composition = engine_->Peek(); }
     HOOK_LOG(L"  VNI digit '%c' → Peek()='%s'", ch, composition.c_str());
-    DispatchCoordinator(vkCode, 0, composition);
-    return true;
+    return PassOrReplaceKey(vkCode, ch, /*autoCapped=*/false, composition);
 }
 
 void HookEngine::HandleBackspace() {
@@ -3316,11 +3322,18 @@ void HookEngine::RequestGameModeToggle() noexcept {
 
 void HookEngine::DrainGameModeToggleOnWorker() {
     if (!pendingGameModeToggle_.exchange(false, std::memory_order_acquire)) return;
+    const bool on = ToggleGameModeOnWorker();
+    // Not behind beepOnSwitch: a fullscreen game shows no other sign of the result.
+    // MB_ICONASTERISK, which the V/E switch uses, is the same sound as MB_OK in the
+    // default sound scheme.
+    MessageBeep(on ? MB_OK : MB_ICONHAND);
+}
 
+bool HookEngine::ToggleGameModeOnWorker() {
     const std::wstring exe = FocusOwner::GetExeNameForHwnd(GetForegroundWindow());
     if (exe.empty()) {
         Logger::Log(L"[VKey] GameMode toggle: no foreground exe — ignored");
-        return;
+        return false;
     }
 
     const auto path = ConfigManager::GetConfigPath();
@@ -3341,12 +3354,22 @@ void HookEngine::DrainGameModeToggleOnWorker() {
             it->second.sendMethod = -1;
         }
     } else {
+        // Classify as if the mode were on already: the send method the app has
+        // now can hide what kind of window this is.
+        auto context = FocusConfigContext();
+        auto trial = std::make_shared<ConfigSnapshot>(*context.snap);
+        trial->appSendMethodOverrides[exe] = 5;
+        context.snap = std::move(trial);
+        if (!GameModeTakesEffect(focus_.Classify(nullptr, context))) {
+            Logger::Log(L"[VKey] GameMode toggle: no effect in '%ls' — left off", exe.c_str());
+            return false;
+        }
         entries[exe].sendMethod = 5;
     }
 
     if (!ConfigManager::SaveAppOverrides(path, entries)) {
         Logger::Log(L"[VKey] GameMode toggle: save failed for '%ls'", exe.c_str());
-        return;
+        return wasGame;
     }
     SignalConfigChange();
 
@@ -3367,6 +3390,7 @@ void HookEngine::DrainGameModeToggleOnWorker() {
 
     Logger::Log(L"[VKey] GameMode toggle: '%ls' → %ls (applied)", exe.c_str(),
                 wasGame ? L"off" : L"on");
+    return !wasGame;
 }
 
 // Adaptive-tick (plan docs/plans/2026-05-27-adaptive-tick-idle-backoff.md).
@@ -3426,6 +3450,15 @@ void HookEngine::RetuneCadenceIfNeeded() noexcept {
     }
 }
 
+FocusOwner::ConfigContext HookEngine::FocusConfigContext() const {
+    return {
+        config_.load(std::memory_order_acquire),
+        configSnapshot_.load(std::memory_order_acquire),
+        static_cast<int>(globalCodeTable_.load(std::memory_order_acquire)),
+        static_cast<int>(globalInputMethod_.load(std::memory_order_acquire)),
+    };
+}
+
 void HookEngine::OnFocusChangedSyncOnWorker(
         const FocusClassifyRequest& request) {
     // Doctrine §12.5 exemption #1: OnTickPoll's PID-change branch already
@@ -3452,12 +3485,7 @@ void HookEngine::OnFocusChangedSyncOnWorker(
 
     QuickSyncFromSharedState();
 
-    FocusOwner::ConfigContext ctx{
-        config_.load(std::memory_order_acquire),
-        configSnapshot_.load(std::memory_order_acquire),
-        static_cast<int>(globalCodeTable_.load(std::memory_order_acquire)),
-        static_cast<int>(globalInputMethod_.load(std::memory_order_acquire)),
-    };
+    const auto ctx = FocusConfigContext();
     FocusClassification classified =
         focus_.Classify(request.triggerHwnd, ctx);
     classified.requestSerial = request.requestSerial;
