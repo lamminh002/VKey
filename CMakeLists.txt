@@ -72,6 +72,9 @@ if(MSVC AND CMAKE_CXX_COMPILER_ARCHITECTURE_ID STREQUAL "ARM64")
 endif()
 
 if(MSVC)
+    # A freshly installed Windows has no Visual C++ package, and without
+    # MSVCP140.dll and VCRUNTIME140.dll VKey would not even start there.
+    set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
     add_compile_options(/MP /W4 /WX /permissive- /utf-8)
     add_definitions(-DUNICODE -D_UNICODE)
     if(VKEY_WIN_ARCH STREQUAL "arm64")
@@ -397,6 +400,9 @@ set(NEXTKEY_CORE_SOURCES
     src/core/CrashLog.h
     src/core/CrashLog.cpp
     src/core/FocusApplyDecision.h
+    src/core/LetterShapes.h
+    src/core/LetterShapes.cpp
+    src/core/TrayLetterDecision.h
     src/core/Strings.h
     src/core/Strings.cpp
     src/core/MacroCase.h
@@ -459,6 +465,8 @@ if(WIN32)
         src/core/SmartSwitchManager.cpp
         src/core/SmartSwitchManager.h
         src/core/SmartSwitchState.h
+        src/core/LetterIcon.cpp
+        src/core/LetterIcon.h
         src/core/config/ConfigEvent.cpp
         src/core/config/ConfigEvent.h
         src/core/config/ConfigManager.cpp
@@ -580,6 +588,16 @@ if(WIN32)
     )
     add_custom_target(VKeyExtensionHashes DEPENDS "${_extension_hash_header}")
 endif()
+
+# Every loaded DLL costs the program that sits in the background all day 20 to 70 KB of its own.
+# These come with the first window, file dialog or download. Nothing that runs for a key may be named
+# here: its first call would load a file inside the keyboard hook.
+function(vkey_load_late target)
+    target_link_libraries(${target} PRIVATE delayimp)
+    foreach(library IN LISTS ARGN)
+        target_link_options(${target} PRIVATE "/DELAYLOAD:${library}.dll")
+    endforeach()
+endfunction()
 
 # Core App (EXE) - Win32 GUI application with Sciter UI
 if(NOT VKEY_FOUNDATION_BUILD AND NOT VKEY_LITE_MODE)
@@ -728,6 +746,7 @@ target_include_directories(VKeyApp PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generate
 set_target_properties(VKeyApp PROPERTIES OUTPUT_NAME "VKey")
 if(MSVC)
     target_link_options(VKeyApp PRIVATE /SUBSYSTEM:WINDOWS,${VKEY_SUBSYSTEM_VERSION})
+    vkey_load_late(VKeyApp comctl32 comdlg32 dwmapi oleaut32 urlmon winhttp)
 endif()
 endif()
 
@@ -879,6 +898,7 @@ if(VKEY_LITE_MODE AND WIN32)
     set_target_properties(VKeyLite PROPERTIES OUTPUT_NAME "VKeyClassic")
     if(MSVC)
         target_link_options(VKeyLite PRIVATE /SUBSYSTEM:WINDOWS,${VKEY_SUBSYSTEM_VERSION})
+        vkey_load_late(VKeyLite comdlg32 dwmapi oleaut32 urlmon)
     endif()
 endif()
 
@@ -1010,7 +1030,7 @@ endif()
 # Extract googletest-1.14.0 folder contents to extern/googletest/
 
 set(GOOGLETEST_VERSION "1.14.0" CACHE STRING "Google Test version")
-set(gtest_force_shared_crt ON CACHE BOOL "" FORCE)
+set(gtest_force_shared_crt OFF CACHE BOOL "" FORCE)
 add_subdirectory(extern/googletest EXCLUDE_FROM_ALL)
 
 enable_testing()
@@ -1094,6 +1114,7 @@ set(NEXTKEY_TEST_SOURCES
     tests/MainThreadWorkerTests.cpp
     tests/AdaptiveTickTest.cpp
     tests/AdaptiveTickBenchmark.cpp
+    tests/MemoryRestTest.cpp
     tests/AutoCapDecisionTest.cpp
     tests/SuggestionDismissalDecisionTest.cpp
     tests/TsfEditDecisionTest.cpp
@@ -1117,6 +1138,8 @@ set(NEXTKEY_TEST_SOURCES
     tests/PerfHistogramTest.cpp
     tests/HookCommandMailboxTest.cpp
     tests/FocusApplyDecisionTest.cpp
+    tests/LetterShapesTest.cpp
+    tests/TrayLetterDecisionTest.cpp
     tests/FocusTargetDecisionTest.cpp
     tests/BrowserContextStateTest.cpp
     tests/NativeMessagingTest.cpp
@@ -1176,6 +1199,7 @@ if(WIN32)
         tests/HeartbeatPublisherTest.cpp
         tests/core/config/ConfigSnapshotBuilderTest.cpp
         tests/OverlayScaleTest.cpp
+        tests/LetterIconTest.cpp
         src/app/system/DarkModeHelper.cpp
         src/app/system/FloatingIcon.cpp
         src/app/system/ToastPopup.cpp
